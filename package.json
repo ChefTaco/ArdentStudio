@@ -62,9 +62,10 @@
     "pack:check": "node scripts/check-package.mjs",
     "scan:secrets": "bash scripts/scan-secrets.sh",
     "check:private": "bash scripts/check-private-data.sh",
+    "check:doc-versions": "node scripts/check-doc-versions.mjs && node --test scripts/check-doc-versions.test.mjs",
     "privacy:test": "node --test scripts/test-privacy-policy.mjs scripts/test-publish-environment.mjs scripts/test-publish-package.mjs",
     "hooks:install": "git config core.hooksPath .githooks",
-    "verify": "npm run check:installed && npm run privacy:test && npm run scan:secrets && npm run check:private && npm run typecheck && npm run lint && npm test && npm run build && npm run check:contracts && npm run pack:check",
+    "verify": "npm run check:installed && npm run privacy:test && npm run scan:secrets && npm run check:private && npm run typecheck && npm run lint && npm test && npm run build && npm run check:contracts && npm run check:doc-versions && npm run pack:check",
     "check:installed": "node scripts/check-installed.mjs"
   },
   "dependencies": {
