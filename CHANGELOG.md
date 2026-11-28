@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Changed
+
+- `npm run verify` (and so CI) fails when a document names a version that is no longer current
+  (`npm run check:doc-versions`): the README's "current release", ArdentStudio package and image
+  versions, links into a Hive suite release, and "Hive X.Y.Z pins …" claims, which name no version
+  because the signed suite release manifest is their only source.
+
 ## [0.9.0] - 2026-11-28
 
 ### Upgrade notes
