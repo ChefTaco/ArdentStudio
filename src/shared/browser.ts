@@ -1483,6 +1483,38 @@ export const installSkillResponseSchema = z.object({
   activation_required: z.boolean(), note: z.string().nullable(),
   restart: z.object({ available: z.boolean(), reason: z.string().nullable() }),
 });
+const comparisonCondition = z.enum(['ordinary-reflection','structured-self-model','integrated']);
+const comparisonOwner = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
+const comparisonRow = z.object({
+  owner: comparisonOwner, condition: comparisonCondition, repeat:z.number().int().min(0).max(31), version:z.literal('source-transfer/1'),
+  historyDigest:sha256Schema, identityDigest:sha256Schema, snapshotDigest:sha256Schema, taskDigest:sha256Schema, limit:z.literal(2),
+  models:z.array(z.string().min(1).max(200)).max(2), status:z.enum(['completed','failed','cancelled']),
+  correct:z.boolean().nullable(), forecast:z.number().min(0).max(1).nullable(),
+  budget:z.object({calls:z.number().int().min(0).max(2),metered:z.number().int().min(0).max(2),
+    inputTokens:z.number().int().nonnegative(),outputTokens:z.number().int().nonnegative()}).strict(),
+  records:z.array(z.object({seq:z.number().int().positive(),kind:z.string().min(1).max(100),data:z.record(z.string(),z.unknown())}).strict()).min(1).max(32)
+}).strict();
+/** Imported comparison cells are externally attributed observations. */
+export const cognitionComparisonSchema = z.object({
+  schema:z.literal('lucent-comparison/1'), host:comparisonOwner,run:z.string().uuid(),protocol:z.literal('source-transfer/1'),
+  conditions:z.array(comparisonCondition).length(3), repetitions:z.number().int().min(1).max(32),assigned:z.number().int().positive().max(512),
+  snapshotDigest:sha256Schema,peerTreatment:z.string().min(1).max(500),memory:z.string().min(1).max(500),
+  limitations:z.array(z.string().min(1).max(500)).min(1).max(24),rows:z.array(comparisonRow).min(1).max(512)
+}).strict().superRefine((report,ctx)=>{
+  const owners=new Set(report.rows.map(row=>row.owner));
+  const cells=new Set<string>(),identities=new Map<string,string>(),histories=new Map<string,string>(),tasks=new Map<number,string>();
+  const problem=(message:string)=>ctx.addIssue({code:'custom',message});
+  if(new Set(report.conditions).size!==3 || report.assigned!==report.rows.length || report.assigned!==owners.size*3*report.repetitions) problem('Incomplete assignment matrix');
+  for(const row of report.rows){
+    const key=[row.owner,row.condition,row.repeat].join('/');
+    if(cells.has(key) || row.repeat>=report.repetitions || row.snapshotDigest!==report.snapshotDigest) problem('Duplicate assignment or inconsistent snapshot');
+    if((identities.get(row.owner)??row.identityDigest)!==row.identityDigest || (histories.get(row.owner)??row.historyDigest)!==row.historyDigest ||
+      (tasks.get(row.repeat)??row.taskDigest)!==row.taskDigest) problem('Matched inputs differ');
+    if((row.status==='completed') !== (row.correct!==null) || row.budget.metered>row.budget.calls) problem('Inconsistent observation');
+    if(row.records.some((event,i)=>i>0 && event.seq<=row.records[i-1]!.seq)) problem('Evidence sequence is unordered');
+    cells.add(key);identities.set(row.owner,row.identityDigest);histories.set(row.owner,row.historyDigest);tasks.set(row.repeat,row.taskDigest);
+  }
+});
 export const cognitionStatusSchema = z.object({ supported: z.boolean(), version: z.number().int().nonnegative() });
 export const cognitionStudySchema = z.object({ study: z.literal('evidence-selection/1'), request_id: z.string().uuid() }).strict();
 export const cognitionAdmissionSchema = z.object({ task_id: z.string().uuid(), state: z.string() });
@@ -1918,6 +1950,7 @@ export const ardentStudioBrowserRoutes: readonly ArdentStudioBrowserRoute[] = [
   { method: 'POST', path: '/links/{linkId}/reindex', response: linkResponseSchema, permissions: WRITE, idempotent: true, note: 'Queues the link for HiveMem sync again.' },
 
   // Files
+  { method:'POST',path:'/projects/{projectId}/cognition/comparisons',requestBody:'json',request:cognitionComparisonSchema,response:fileResponseSchema,permissions:WRITE,idempotent:true,successStatus:201 },
   { method: 'POST', path: '/projects/{projectId}/files', query: uploadFileQuerySchema, requestBody: 'raw', response: fileResponseSchema, permissions: WRITE, idempotent: true, successStatus: 201, note: 'Raw body up to ARDENT_STUDIO_MAX_BLOB_BYTES (default 64 MiB) with an allowed Content-Type (UPLOAD_MIME_TYPES). References are indexed into the project HiveMem workspace.' },
   { method: 'GET', path: '/projects/{projectId}/files', query: listFilesQuerySchema, response: listFilesResponseSchema, permissions: READ, idempotent: false },
   { method: 'GET', path: '/blobs/{sha256}', query: blobQuerySchema, response: null, permissions: READ, idempotent: false, note: 'Bytes as application/octet-stream with Content-Disposition attachment; the recorded type is in X-Blob-Mime and the digest in X-Content-SHA256 (ETag "<sha256>"). Range (one bytes= range) answers 206 with Content-Range, 416 when unsatisfiable; If-Range with another ETag answers the whole blob. disposition=inline answers Content-Disposition inline and, for raster images (PNG, JPEG, WebP, GIF), their real Content-Type, for previews. Only blobs that a project file, a deliverable revision or rendition, or an export references are served.' },
