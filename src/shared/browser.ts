@@ -1739,7 +1739,12 @@ export const importDefinitionResponseSchema = z.object({
   ignored: z.array(z.object({ path: z.string(), reason: z.string() })),
 });
 // POST /templates/{templateId}/versions/{version}/deploy-check
+export const reviewedLucentSchema=z.object({
+  name:z.literal('@hivemagnus/lucent'),version:z.string().regex(/^\d+\.\d+\.\d+$/u),
+  integrity:z.string().regex(/^sha512-[A-Za-z0-9+/]{86}==$/u),package_tree_sha256:definitionDigest
+}).strict();
 export const definitionDeployCheckRequestSchema = z.object({
+  lucent:reviewedLucentSchema.optional(),
   node_id: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/),
   bindings: agentDefinitionBindingsSchema.optional(),
   /**
@@ -1755,6 +1760,7 @@ export const definitionDeployCheckResponseSchema = z.object({
 });
 // POST /templates/{templateId}/versions/{version}/deploy
 export const definitionDeployRequestSchema = z.object({
+  lucent:reviewedLucentSchema.optional(),
   node_id: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/),
   profile: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
   bindings: agentDefinitionBindingsSchema,

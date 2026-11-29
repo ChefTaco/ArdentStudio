@@ -10021,6 +10021,9 @@
       "DefinitionDeployCheckRequestInput": {
         "type": "object",
         "properties": {
+          "lucent": {
+            "$ref": "#/components/schemas/ReviewedLucentInput"
+          },
           "node_id": {
             "type": "string",
             "pattern": "^[A-Za-z0-9._-]{1,128}$"
@@ -10062,6 +10065,9 @@
       "DefinitionDeployRequestInput": {
         "type": "object",
         "properties": {
+          "lucent": {
+            "$ref": "#/components/schemas/ReviewedLucentInput"
+          },
           "node_id": {
             "type": "string",
             "pattern": "^[A-Za-z0-9._-]{1,128}$"
@@ -13745,6 +13751,34 @@
           "changes_requested",
           "rejected"
         ]
+      },
+      "ReviewedLucentInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "const": "@hivemagnus/lucent"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^\\d+\\.\\d+\\.\\d+$"
+          },
+          "integrity": {
+            "type": "string",
+            "pattern": "^sha512-[A-Za-z0-9+/]{86}==$"
+          },
+          "package_tree_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "integrity",
+          "package_tree_sha256"
+        ],
+        "additionalProperties": false
       },
       "ReviewStatus": {
         "type": "string",
