@@ -209,6 +209,19 @@ describe('apply', () => {
   });
 });
 
+describe('cognitive studies', () => {
+  it('requires the runtime capability before submitting a study on an older profile', async () => {
+    ctx = await createTestContext();
+    const path = `/agents/${REF}/cognition`;
+    const status = await ctx.call('GET', path);
+    expect(await json(status)).toEqual({ supported: false, version: 0 });
+    const refusal = await ctx.call('POST', path + '/runs', { body: { study: 'evidence-selection/1', request_id: '00000000-0000-4000-8000-000000000001' } });
+    expect(refusal.status).toBe(409);
+    expect(ctx.magnus.calls.some(call => (call.body as { action?: string } | undefined)?.action === 'task-submit')).toBe(false);
+    expect((await ctx.call('GET', path + '/runs/invalid')).status).toBe(404);
+  });
+});
+
 describe('development records', () => {
   it('lists records with Studio comments, relays a comment as an operator note, and says when a runtime has none', async () => {
     ctx = await createTestContext();

@@ -1483,6 +1483,13 @@ export const installSkillResponseSchema = z.object({
   activation_required: z.boolean(), note: z.string().nullable(),
   restart: z.object({ available: z.boolean(), reason: z.string().nullable() }),
 });
+export const cognitionStatusSchema = z.object({ supported: z.boolean(), version: z.number().int().nonnegative() });
+export const cognitionStudySchema = z.object({ study: z.literal('evidence-selection/1'), request_id: z.string().uuid() }).strict();
+export const cognitionAdmissionSchema = z.object({ task_id: z.string().uuid(), state: z.string() });
+export const cognitionEventsSchema = z.object({ task_id: z.string().uuid(), state: z.string(), error: z.string().nullable(),
+  events: z.array(z.object({ sequence: z.number().int(), kind: z.string(), detail: z.unknown(), created_ms: z.number().int() })), next: z.number().int().nullable() });
+export const cognitionCursorSchema = z.object({ after: z.coerce.number().int().nonnegative().default(0) });
+
 export const developmentQuerySchema = z.object({
   after: z.string().regex(/^[A-Za-z0-9_-]{1,400}$/).optional(),
   limit: z.string().regex(/^\d{1,3}$/).optional(),
@@ -1957,6 +1964,10 @@ export const ardentStudioBrowserRoutes: readonly ArdentStudioBrowserRoute[] = [
   },
   { method: 'POST', path: '/agents/{agentRef}/apply', requestBody: 'json', request: applyRequestSchema, response: applyResponseSchema, permissions: AGENTS_ADMIN, idempotent: true, note: 'Applies parts of the calling person\'s draft through Magnus with the acting person, who must be a linked Magnus ADMIN: soul and identity with identity-save, skills with chained skill-set against the saved configuration\'s skills.enabled (the skill list reports the running profile, which a restart updates), the model with config-save of the agent\'s config.yaml changing only the model setting. Each part is checked against its base revision. Results are per part; skill and model changes report activation_required (a profile restart, which Studio cannot run). Running tasks keep their instructions.' },
   { method: 'POST', path: '/agents/{agentRef}/skills/install', requestBody: 'json', request: installSkillRequestSchema, response: installSkillResponseSchema, permissions: AGENTS_ADMIN, idempotent: true, note: 'Magnus skill-install with the acting person, who must be a linked Magnus ADMIN (403 ACTING_ADMIN_REQUIRED); the node agent needs studio 3 (409 AGENT_UPGRADE_REQUIRED). Magnus refusals keep their codes: 503 HIVESKILLS_UNCONFIGURED, 409 SKILL_VERSION_UNAVAILABLE, 409 SKILL_CONFLICT (a local skill of that name), 422 SKILL_ARCHIVE_INVALID; a Magnus without the action answers 409 MAGNUS_UPGRADE_REQUIRED.' },
+  { method: 'GET', path: '/agents/{agentRef}/cognition', response: cognitionStatusSchema, permissions: READ, idempotent: false },
+  { method: 'POST', path: '/agents/{agentRef}/cognition/runs', requestBody: 'json', request: cognitionStudySchema, response: cognitionAdmissionSchema, permissions: AGENTS_ADMIN, idempotent: true, successStatus: 201 },
+  { method: 'GET', path: '/agents/{agentRef}/cognition/runs/{runId}', query: cognitionCursorSchema, response: cognitionEventsSchema, permissions: READ, idempotent: false },
+  { method: 'POST', path: '/agents/{agentRef}/cognition/runs/{runId}/cancel', requestBody: 'json', request: z.object({}).strict(), response: cognitionAdmissionSchema, permissions: AGENTS_ADMIN, idempotent: true },
   { method: 'GET', path: '/agents/{agentRef}/development', query: developmentQuerySchema, response: developmentResponseSchema, permissions: READ, idempotent: false },
   { method: 'POST', path: '/agents/{agentRef}/development/{recordId}/comments', requestBody: 'json', request: createDevelopmentCommentRequestSchema, response: createDevelopmentCommentResponseSchema, permissions: WRITE, idempotent: true, successStatus: 201 },
 

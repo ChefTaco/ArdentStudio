@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- Agent Studio discovers Lucent and can start, inspect and cancel evidence-selection studies through Magnus.
+
 ### Changed
 
 - `npm run verify` (and so CI) fails when a document names a version that is no longer current
