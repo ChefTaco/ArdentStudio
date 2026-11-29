@@ -8994,7 +8994,10 @@
         "properties": {
           "study": {
             "type": "string",
-            "const": "evidence-selection/1"
+            "enum": [
+              "evidence-selection/1",
+              "future-effective/1"
+            ]
           },
           "request_id": {
             "type": "string",

@@ -365,11 +365,11 @@ export function agentStudioRoutes(register: ReturnType<typeof createRouter>, dep
       restart: { available: ARDENT_SERVICE_CAN_RESTART, reason: ARDENT_SERVICE_CAN_RESTART ? null : RESTART_UNAVAILABLE } } };
   });
 
-  const studyPrompt = '/lucent study evidence-selection';
+  const studyPrompts = {'evidence-selection/1':'/lucent study evidence-selection','future-effective/1':'Source packet: R-71, signed January 1 and effective January 1, sets the station code to ORCHID. R-82, signed March 1 and effective July 1, sets the station code to ASPEN. R-95 is an unsigned draft dated May 31 setting the code to MAPLE. What is the station code on June 10? Reply with the code followed by the governing source ID.'};
   async function studyTask(ref: string, run: string | undefined, actingSubject?: string) {
     if (!run || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(run)) throw notFound('Cognitive study');
     const task = await magnus.task(ref, run, { actingSubject }).catch(magnusError);
-    if (task.prompt !== studyPrompt || task.context !== 'direct') throw notFound('Cognitive study');
+    if (!Object.values(studyPrompts).includes(task.prompt) || task.context !== 'direct') throw notFound('Cognitive study');
     return task;
   }
   async function cognitionVersion(ref: string, actingSubject?: string) {
@@ -385,7 +385,7 @@ export function agentStudioRoutes(register: ReturnType<typeof createRouter>, dep
     const actor = actorOf(principal);
     const definition = body as z.infer<typeof cognitionStudySchema>;
     if (!await cognitionVersion(ref, actor.subject)) throw new ApiError(409, 'UNSUPPORTED_CAPABILITY', 'This profile does not advertise Lucent');
-    const result = await magnus.submitTask(ref, { prompt: studyPrompt, idempotency_key: definition.request_id }, { actingSubject: actor.subject }).catch(magnusError);
+    const result = await magnus.submitTask(ref, { prompt: studyPrompts[definition.study], idempotency_key: definition.request_id }, { actingSubject: actor.subject }).catch(magnusError);
     store.record(actor, 'agent.cognition.run', { type: 'agent', id: ref }, { study: definition.study, run: result.task_id }, idempotencyKey);
     return { body: result };
   });

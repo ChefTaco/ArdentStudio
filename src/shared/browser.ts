@@ -1516,7 +1516,7 @@ export const cognitionComparisonSchema = z.object({
   }
 });
 export const cognitionStatusSchema = z.object({ supported: z.boolean(), version: z.number().int().nonnegative() });
-export const cognitionStudySchema = z.object({ study: z.literal('evidence-selection/1'), request_id: z.string().uuid() }).strict();
+export const cognitionStudySchema = z.object({ study: z.enum(['evidence-selection/1','future-effective/1']), request_id: z.string().uuid() }).strict();
 export const cognitionAdmissionSchema = z.object({ task_id: z.string().uuid(), state: z.string() });
 export const cognitionEventsSchema = z.object({ task_id: z.string().uuid(), state: z.string(), error: z.string().nullable(),
   events: z.array(z.object({ sequence: z.number().int(), kind: z.string(), detail: z.unknown(), created_ms: z.number().int() })), next: z.number().int().nullable() });
