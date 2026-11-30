@@ -253,14 +253,14 @@ export const RUNTIME_ACTIONS = ['task-recovery'] as const;
  * Lucent operator actions (Magnus with node agent studio >= 7). A service identity runs them only for a linked
  * Magnus ADMIN. A Magnus without them answers 400 "Invalid Ardent action"; its reads answer 403 to a service.
  */
-export const LUCENT_ACTIONS = ['lucent-mode', 'lucent-rollback', 'lucent-review', 'lucent-challenge', 'lucent-strategy'] as const;
+export const LUCENT_ACTIONS = ['lucent-mode', 'lucent-rollback', 'lucent-review', 'lucent-challenge', 'lucent-strategy', 'lucent-feedback'] as const;
 export type LucentAction = typeof LUCENT_ACTIONS[number];
 export type MagnusArdentAction = typeof RELEASED_ACTIONS[number] | typeof STUDIO_ACTIONS[number] | typeof RUNTIME_ACTIONS[number] | LucentAction;
 /**
  * The Lucent reads Magnus relays (its ARDENT_LUCENT_READ_PATTERN), and their action bodies (ardentLucentActionBodies).
  * Kept here until a published @hivemagnus/magnus-contracts carries them; they must match Magnus's exactly.
  */
-export const LUCENT_READ_PATTERN = /^plugins\/lucent\/(?:status|runs\/[0-9a-f-]{36}|beliefs(?:\/[0-9a-f-]{36})?|strategies|reviews|projections\/[0-9a-f-]{36})$/u;
+export const LUCENT_READ_PATTERN = /^plugins\/lucent\/(?:status|runs\/[0-9a-f-]{36}|beliefs(?:\/[0-9a-f-]{36})?|strategies|reviews|projections\/[0-9a-f-]{36}|discrepancies|fidelity|study-requests)$/u;
 const lucentUuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu);
 export const lucentActionBodies: Readonly<Record<LucentAction, z.ZodType>> = {
   'lucent-mode': z.object({ mode: z.enum(['off', 'observe', 'advise', 'automatic-within-policy']) }).strict(),
@@ -272,6 +272,7 @@ export const lucentActionBodies: Readonly<Record<LucentAction, z.ZodType>> = {
     applicability: z.string().trim().max(600).optional(), hypothesis: z.string().min(1).max(128).nullable().optional(),
     parent: lucentUuid.nullable().optional(), owner: z.string().min(1).max(128).optional(),
   }).strict(),
+  'lucent-feedback': z.object({ task: lucentUuid, correct: z.boolean(), note: z.string().trim().max(500).optional() }).strict(),
 };
 /** A configuration value a service's config-save may change (ARDENT_SERVICE_CONFIG_PATHS); anything else answers 403 CONFIG_PATH_FORBIDDEN. */
 export type ArdentServiceConfigPath = typeof ARDENT_SERVICE_CONFIG_PATHS[number];
