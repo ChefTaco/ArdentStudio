@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## [0.11.0] - 2026-11-30
+
 ### Added
 
 - Cognitive Lab operator routes, through Magnus's Lucent relay (Magnus with node agent Studio
@@ -18,6 +20,12 @@ All notable changes to this project are documented here. The format follows
   the development journal.
 - Studies `evidence-selection/2` (Lucent's current suite id) and `evidence-selection/calibrate`
   (Lucent's calibration run); `evidence-selection/1` still works.
+
+### Notes
+
+- Studio keeps its own copy of Magnus's Lucent relay routes and schemas, identical to Magnus's,
+  because the `@hivemagnus/magnus-contracts` release that holds them is not published yet. A later
+  release replaces the copy with that package; nothing to do when upgrading.
 
 ## 0.10.0
 
