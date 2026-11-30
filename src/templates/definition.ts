@@ -60,7 +60,7 @@ export interface TemplateVersionInput { template_id: string; version: number; cr
  * always has one digest. Throws DefinitionError for a version that cannot be a definition or would carry a
  * credential (checked over the whole answer, which is what gets shared).
  */
-export async function buildTemplateDefinition(version: TemplateVersionInput): Promise<{ definition: AgentDefinition; omitted: DefinitionOmission[] }> {
+export async function buildTemplateDefinition(version: TemplateVersionInput, lucent?: AgentDefinitionBody['extensions'][number]): Promise<{ definition: AgentDefinition; omitted: DefinitionOmission[] }> {
   const { body } = version;
   if (!body.soul_md.trim() || !body.identity_md.trim()) throw new DefinitionError('DEFINITION_INCOMPLETE', 'A definition needs the template\'s soul and identity text; this version has an empty one');
   const omitted: DefinitionOmission[] = [];
@@ -93,7 +93,7 @@ export async function buildTemplateDefinition(version: TemplateVersionInput): Pr
     source_template: { template_id: version.template_id, version: version.version },
     persona: { soul_md: body.soul_md, identity_md: body.identity_md, sha256: '' },
     runtime: { package: ARDENT_RUNTIME_PACKAGE, version: definitionRuntimeVersion(body.runtime_req.ardent), required_capabilities: [] },
-    extensions: [],
+    extensions: lucent ? [lucent] : [],
     skills,
     // New Agent provisions llamacpp-backend agents; a template that allows any backend gets that one.
     config: { execution: { backend: body.runtime_req.backend === 'codex' ? 'codex' : 'llamacpp' }, model: alias ? { emberpath_alias: alias } : {}, artifacts: {}, channels: 'excluded' },

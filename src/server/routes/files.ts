@@ -2,7 +2,7 @@ import { Readable } from 'node:stream';
 import type { z } from 'zod';
 import { ContentMismatchError, inspected } from '../../blobs/content.js';
 import { BlobTooLargeError } from '../../blobs/store.js';
-import { fileIdSchema, sha256Schema, uploadMimeSchema, type blobQuerySchema, type listFilesQuerySchema, type uploadFileQuerySchema } from '../../shared/browser.js';
+import { cognitionComparisonSchema, fileIdSchema, sha256Schema, uploadMimeSchema, type blobQuerySchema, type listFilesQuerySchema, type uploadFileQuerySchema } from '../../shared/browser.js';
 import { actorOf, requireActive, requireProject, type RouteDeps } from '../deps.js';
 import { ApiError, notFound } from '../errors.js';
 import type { createRouter } from '../routing.js';
@@ -31,6 +31,22 @@ export function parseRange(header: string, size: number): { start: number; end: 
 
 export function fileRoutes(register: ReturnType<typeof createRouter>, deps: RouteDeps): void {
   const { store, blobs } = deps;
+
+  register('POST','/projects/{projectId}/cognition/comparisons', async (_c,{params,body,principal,idempotencyKey})=>{
+    const project=requireActive(requireProject(store,params.projectId));
+    const report=cognitionComparisonSchema.parse(body);
+    const bytes=Buffer.from(JSON.stringify(report));
+    if(bytes.length>Math.min(blobs.maxBytes,1024*1024)) throw new ApiError(413,'PAYLOAD_TOO_LARGE','Comparison exceeds the report limit');
+    const blob=await blobs.putBytes(bytes,'application/json');
+    const actor=actorOf(principal);
+    return store.tx(()=>{
+      const file=store.files.create({projectId:project.id,name:'lucent-comparison-'+report.run+'.json',
+        mime:'application/json',size:blob.size,sha256:blob.sha256,purpose:'attachment',createdBy:actor.userId});
+      store.emit(project.id,'file.created',{file_id:file.id,name:file.name,purpose:'attachment',knowledge:file.knowledge});
+      store.record(actor,'cognition.comparison.import',{type:'file',id:file.id},{project_id:project.id,run:report.run,sha256:blob.sha256},idempotencyKey);
+      return {status:201 as const,body:file};
+    });
+  });
 
   register('POST', '/projects/{projectId}/files', async (c, { params, query, principal, idempotencyKey, idempotent }) => {
     const project = requireActive(requireProject(store, params.projectId));

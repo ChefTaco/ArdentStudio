@@ -49,14 +49,14 @@ export function definitionRoutes(register: ReturnType<typeof createRouter>, deps
   const { store, magnus } = deps;
 
   /** An agent template version and the definition built from it. */
-  const versionDefinition = async (params: Record<string, string>) => {
+  const versionDefinition = async (params: Record<string, string>, lucent?: z.infer<typeof definitionDeployRequestSchema>['lucent']) => {
     const { id, kind } = requireTemplate(store, params.templateId);
     const number = /^\d{1,9}$/.test(params.version ?? '') ? Number(params.version) : NaN;
     const version = Number.isSafeInteger(number) ? store.templates.version(id, number) : undefined;
     if (!version) throw notFound('Template version');
     if (kind !== 'agent' || version.kind !== 'agent') throw new ApiError(422, 'NOT_AGENT_TEMPLATE', 'Only agent templates become agent definitions');
     try {
-      return { version, ...await buildTemplateDefinition(version) };
+      return { version, ...await buildTemplateDefinition(version,lucent) };
     } catch (error) {
       if (error instanceof DefinitionError) throw definitionError(error);
       throw error;
@@ -71,7 +71,7 @@ export function definitionRoutes(register: ReturnType<typeof createRouter>, deps
   register('POST', '/templates/{templateId}/versions/{version}/deploy-check', async (_c, { params, body, principal }) => {
     const input = body as z.infer<typeof definitionDeployCheckRequestSchema>;
     const actor = actorOf(principal);
-    const { definition, omitted } = await versionDefinition(params);
+    const { definition, omitted } = await versionDefinition(params,input.lucent);
     let preflight;
     try {
       preflight = await magnus.validateDefinition({ definition, nodeId: input.node_id, bindings: input.bindings, emberpath_client_key: input.emberpath_client_key },
@@ -86,7 +86,7 @@ export function definitionRoutes(register: ReturnType<typeof createRouter>, deps
     if (input.role_key && !input.project_id) throw new ApiError(422, 'PROJECT_REQUIRED', 'role_key needs project_id');
     const project = input.project_id ? requireProject(store, input.project_id) : undefined;
     if (project) requireProjectRole(deps.access, principal, project.id, 'editor');
-    const { version, definition } = await versionDefinition(params);
+    const { version, definition } = await versionDefinition(params,input.lucent);
     let accepted: { operationId: string };
     try {
       accepted = await magnus.installDefinition({ definition, nodeId: input.node_id, name: input.profile, bindings: input.bindings, apiPort: input.api_port,

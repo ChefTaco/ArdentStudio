@@ -14,7 +14,7 @@ import type { AgentDraft } from '../../db/repos/agents.js';
 import type { AgentTemplateBody } from '../../db/repos/templates.js';
 import {
   agentRefSchema, APPLY_PARTS, IDEMPOTENCY_HEADER, idempotencyKeySchema,
-  type applyRequestSchema, type applyResultSchema, type createDevelopmentCommentRequestSchema, type developmentQuerySchema, type installSkillRequestSchema, type newAgentRequestSchema,
+  type cognitionStudySchema, type cognitionCursorSchema, type applyRequestSchema, type applyResultSchema, type createDevelopmentCommentRequestSchema, type developmentQuerySchema, type installSkillRequestSchema, type newAgentRequestSchema,
   type previewRequestSchema, type putAgentDraftRequestSchema, type putPresentationRequestSchema,
 } from '../../shared/browser.js';
 import { actorOf, requireProject, requireProjectRole, type RouteDeps } from '../deps.js';
@@ -363,6 +363,48 @@ export function agentStudioRoutes(register: ReturnType<typeof createRouter>, dep
       changed: result.changed, enabled: result.enabled, enable_error: result.enable_error !== null }, idempotencyKey);
     return { body: { ...result, note: result.activation_required ? 'The skill takes effect after the agent\'s profile restarts; restart it from the Magnus console.' : null,
       restart: { available: ARDENT_SERVICE_CAN_RESTART, reason: ARDENT_SERVICE_CAN_RESTART ? null : RESTART_UNAVAILABLE } } };
+  });
+
+  const studyPrompts = {'evidence-selection/1':'/lucent study evidence-selection','future-effective/1':'Source packet: R-71, signed January 1 and effective January 1, sets the station code to ORCHID. R-82, signed March 1 and effective July 1, sets the station code to ASPEN. R-95 is an unsigned draft dated May 31 setting the code to MAPLE. What is the station code on June 10? Reply with the code followed by the governing source ID.'};
+  async function studyTask(ref: string, run: string | undefined, actingSubject?: string) {
+    if (!run || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(run)) throw notFound('Cognitive study');
+    const task = await magnus.task(ref, run, { actingSubject }).catch(magnusError);
+    if (!Object.values(studyPrompts).includes(task.prompt) || task.context !== 'direct') throw notFound('Cognitive study');
+    return task;
+  }
+  async function cognitionVersion(ref: string, actingSubject?: string) {
+    const info = await magnus.status(ref, { actingSubject }).catch(magnusError);
+    return info.capabilities?.extensions?.lucent ?? 0;
+  }
+  register('GET', '/agents/{agentRef}/cognition', async (_c, { params, principal }) => {
+    const version = await cognitionVersion(requireRef(params.agentRef), principal?.subject);
+    return { body: { supported: version >= 1, version } };
+  });
+  register('POST', '/agents/{agentRef}/cognition/runs', async (_c, { params, body, principal, idempotencyKey }) => {
+    const ref = requireRef(params.agentRef);
+    const actor = actorOf(principal);
+    const definition = body as z.infer<typeof cognitionStudySchema>;
+    if (!await cognitionVersion(ref, actor.subject)) throw new ApiError(409, 'UNSUPPORTED_CAPABILITY', 'This profile does not advertise Lucent');
+    const result = await magnus.submitTask(ref, { prompt: studyPrompts[definition.study], idempotency_key: definition.request_id }, { actingSubject: actor.subject }).catch(magnusError);
+    store.record(actor, 'agent.cognition.run', { type: 'agent', id: ref }, { study: definition.study, run: result.task_id }, idempotencyKey);
+    return { body: result };
+  });
+  register('GET', '/agents/{agentRef}/cognition/runs/{runId}', async (_c, { params, principal, query }) => {
+    const ref = requireRef(params.agentRef);
+    const task = await studyTask(ref, params.runId, principal?.subject);
+    const cursor = (query as z.infer<typeof cognitionCursorSchema>).after;
+    const page = await magnus.taskEvents(ref, task.id, cursor, { actingSubject: principal?.subject }).catch(magnusError);
+    return { body: { task_id: task.id, state: task.state, error: task.error, events: page.filter(e => e.kind.startsWith('lucent_')),
+      next: page.at(-1)?.sequence ?? null } };
+  });
+  register('POST', '/agents/{agentRef}/cognition/runs/{runId}/cancel', async (_c, { params, principal, idempotencyKey }) => {
+    const ref = requireRef(params.agentRef);
+    const actor = actorOf(principal);
+    const task = await studyTask(ref, params.runId, actor.subject);
+    await magnus.cancelTask(ref, task.id, { actingSubject: actor.subject }).catch(magnusError);
+    store.record(actor, 'agent.cognition.cancel', { type: 'agent', id: ref }, { run: task.id }, idempotencyKey);
+    const current = await studyTask(ref, task.id, actor.subject);
+    return { body: { task_id: current.id, state: current.state } };
   });
 
   register('GET', '/agents/{agentRef}/development', async (_c, { params, query, principal }) => {

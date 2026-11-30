@@ -25,6 +25,24 @@ const upload = (ctx: TestContext, projectId: string, body: BodyInit, type: strin
   ctx.call('POST', `/projects/${projectId}/files?${query}`, { raw: body, headers: { 'content-type': type }, ...(key ? { key } : {}) });
 
 describe('files', () => {
+  it('imports every matched comparison cell, keeps unknown results, and rejects duplicate cells', async () => {
+    ctx=await createTestContext();
+    const project=await createProject(ctx);
+    const conditions=['ordinary-reflection','structured-self-model','integrated'];
+    const digest='a'.repeat(64);
+    const rows=conditions.map(condition=>({owner:'sample',condition,repeat:0,version:'source-transfer/1',historyDigest:digest,identityDigest:digest,
+      snapshotDigest:digest,taskDigest:digest,limit:2,models:[],status:'failed',correct:null,forecast:null,
+      budget:{calls:1,metered:0,inputTokens:0,outputTokens:0},records:[{seq:1,kind:'outcome',data:{reason:'failed'}}]}));
+    const report={schema:'lucent-comparison/1',host:'external',run:crypto.randomUUID(),protocol:'source-transfer/1',assigned:3,
+      conditions,repetitions:1,snapshotDigest:digest,peerTreatment:'frozen',memory:'independent copies',limitations:['Small sample'],rows};
+    const path='/projects/'+project.id+'/cognition/comparisons';
+    const response=await ctx.call('POST',path,{body:report,key:'import-test-one'});
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({purpose:'attachment',mime:'application/json'});
+    const invalid=await ctx.call('POST',path,{body:{...report,rows:[rows[0],rows[0],rows[2]]},key:'import-test-two'});
+    expect(invalid.status).toBe(400);
+  });
+
   it('stores an upload, indexes it into the project workspace and serves the bytes', async () => {
     ctx = await createTestContext();
     const project = await createProject(ctx);
