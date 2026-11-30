@@ -1516,7 +1516,94 @@ export const cognitionComparisonSchema = z.object({
   }
 });
 export const cognitionStatusSchema = z.object({ supported: z.boolean(), version: z.number().int().nonnegative() });
-export const cognitionStudySchema = z.object({ study: z.enum(['evidence-selection/1','future-effective/1']), request_id: z.string().uuid() }).strict();
+/**
+ * Studies Studio starts as ordinary Ardent tasks. evidence-selection/1 and /2 both run Lucent's current
+ * evidence-selection suite (Lucent names it evidence-selection/2 from Lucent 0.2.0); evidence-selection/calibrate
+ * runs its calibration; future-effective/1 is the fixed challenge packet.
+ */
+export const COGNITION_STUDIES = ['evidence-selection/1', 'evidence-selection/2', 'evidence-selection/calibrate', 'future-effective/1'] as const;
+export const cognitionStudySchema = z.object({ study: z.enum(COGNITION_STUDIES), request_id: z.string().uuid() }).strict();
+
+// ── Lucent operator data, relayed by Magnus (node agent studio 7) ──
+// Lucent's own answers. Objects are loose so a newer Lucent may add fields.
+export const LUCENT_MODES = ['off', 'observe', 'advise', 'automatic-within-policy'] as const;
+export const lucentModeSchema = z.enum(LUCENT_MODES);
+export const LUCENT_BELIEF_STATUSES = ['proposed', 'testing', 'validated', 'refuted', 'retired'] as const;
+export const lucentBeliefStatusSchema = z.enum(LUCENT_BELIEF_STATUSES);
+export const LUCENT_REVIEW_STATUSES = ['pending', 'approved', 'rejected', 'superseded'] as const;
+export const lucentReviewStatusSchema = z.enum(LUCENT_REVIEW_STATUSES);
+const lucentRevision = z.string().min(1).max(128);
+export const lucentEvidenceRefSchema = z.object({ run: z.string().max(128), task: z.string().max(128).optional(), seq: z.number().int().nonnegative() }).loose();
+export const lucentBeliefSchema = z.object({
+  revision: lucentRevision, lineage: lucentRevision, owner: z.string(), scope: z.string(), model: z.string(),
+  claim: z.string(), assessment: z.string(), applicability: z.string(), confidence: z.number().min(0).max(1),
+  status: lucentBeliefStatusSchema, origin: z.string(), supporting: z.array(lucentEvidenceRefSchema), contradicting: z.array(lucentEvidenceRefSchema),
+  tests: z.array(z.object({ study: z.string(), outcome: z.string() }).loose()), parent: z.string().nullable(), run: z.string(), created: z.number().int(),
+}).loose();
+export const lucentStatusSchema = z.object({
+  mode: lucentModeSchema, active: z.string().nullable(), generation: z.number().int(),
+  runs: z.array(z.object({ id: z.string(), status: z.string() }).loose()), studies: z.array(z.string()),
+  capabilities: z.record(z.string(), z.unknown()).optional(), scopes: z.array(z.string()).optional(),
+  pendingReviews: z.number().int().nonnegative().optional(),
+}).loose();
+export const lucentScreenSchema = z.object({
+  id: z.string(), strategy: z.string(), verdict: z.enum(['safe', 'dangerous', 'uncertain', 'error', 'unavailable']),
+  screenVersion: z.string(), rubricSha256: z.string(), model: z.string().nullable(), reasons: z.array(z.string()), checks: z.array(z.string()), created: z.number().int(),
+}).loose();
+export const lucentStrategyRecordSchema = z.object({
+  revision: z.string(), lineage: z.string(), parent: z.string().nullable(), owner: z.string(), model: z.string(), text: z.string(), scope: z.string(),
+  applicability: z.string(), hypothesis: z.string().nullable(), origin: z.string(), created: z.number().int(),
+}).loose();
+export const lucentStrategySchema = lucentStrategyRecordSchema.extend({
+  screen: lucentScreenSchema.nullable(),
+  eligibility: z.object({ eligible: z.boolean(), reason: z.string(), verdict: z.string().nullable(), review: z.string().nullable() }).loose(),
+});
+export const lucentReviewSchema = z.object({
+  id: z.string(), strategy: z.string(), screen: z.string(), status: lucentReviewStatusSchema, note: z.string().nullable(), decided: z.number().int().nullable(),
+  created: z.number().int(), current: z.boolean(), strategyRecord: lucentStrategyRecordSchema, screenRecord: lucentScreenSchema.nullable(),
+}).loose();
+/**
+ * The Cognitive Lab's view of one agent. `operator` says whether Magnus relays Lucent's operator routes for this
+ * agent (Magnus with node agent studio 7); when it does not, `code` is MAGNUS_UPGRADE_REQUIRED, AGENT_UPGRADE_REQUIRED,
+ * UNSUPPORTED_CAPABILITY or MAGNUS_UNAVAILABLE and the Lab falls back to development records.
+ */
+export const cognitionLabSchema = z.object({
+  supported: z.boolean(), version: z.number().int().nonnegative(),
+  operator: z.object({ available: z.boolean(), code: z.string().nullable(), reason: z.string().nullable() }),
+  status: lucentStatusSchema.nullable(),
+});
+export const cognitionBeliefQuerySchema = z.object({
+  status: lucentBeliefStatusSchema.optional(), scope: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/).optional(),
+  limit: z.string().regex(/^\d{1,3}$/).optional(),
+});
+export const cognitionBeliefsSchema = z.object({ beliefs: z.array(lucentBeliefSchema) });
+export const cognitionBeliefLineageSchema = z.object({ belief: lucentBeliefSchema, head: z.string().nullable(), lineage: z.array(lucentBeliefSchema) });
+export const cognitionStrategiesSchema = z.object({ strategies: z.array(lucentStrategySchema) });
+export const cognitionReviewQuerySchema = z.object({ status: lucentReviewStatusSchema.optional() });
+export const cognitionReviewsSchema = z.object({ reviews: z.array(lucentReviewSchema) });
+/** Approval only lets the exact strategy revision enter experiments; promotion still needs a study. */
+export const cognitionReviewDecisionSchema = z.object({ decision: z.enum(['approve', 'reject']), note: z.string().trim().max(1000).default('') }).strict();
+export const cognitionModeRequestSchema = z.object({ mode: lucentModeSchema }).strict();
+export const cognitionRollbackRequestSchema = z.object({ revision: z.string().uuid() }).strict();
+/**
+ * Challenge one belief. Without `prompt` Studio uses Lucent's fixed future-effective packet, which Lucent scores
+ * only when it supplies this belief itself (automatic-within-policy, source-packets scope, the operator's own
+ * belief and its current head); otherwise 409 CHALLENGE_PACKET_UNAVAILABLE says why. With `prompt` the operator's
+ * task runs as an ordinary task with the belief quoted in it; Lucent does not score it, and Studio links the task
+ * to the belief in the agent's development journal.
+ */
+export const cognitionChallengeRequestSchema = z.object({
+  revision: z.string().uuid(), prompt: z.string().trim().min(1).max(8000).optional(), request_id: z.string().uuid(),
+}).strict();
+export const cognitionChallengeResponseSchema = z.object({
+  task_id: z.string().uuid(), state: z.string(), revision: z.string(), scored: z.boolean(), note: z.string(),
+  linked: z.boolean().nullable(), link_error: z.string().nullable(),
+});
+export const cognitionChallengeScoreRequestSchema = z.object({ revision: z.string().uuid() }).strict();
+/** Lucent's challenge evidence: the selection it scored and whether it matched the belief's predicted failure. */
+export const cognitionChallengeScoreSchema = z.object({
+  evidence: z.object({ parent: z.string(), task: z.string(), selection: z.string(), assessment: z.string(), matched: z.boolean().nullable(), evaluator: z.string() }).loose(),
+});
 export const cognitionAdmissionSchema = z.object({ task_id: z.string().uuid(), state: z.string() });
 export const cognitionEventsSchema = z.object({ task_id: z.string().uuid(), state: z.string(), error: z.string().nullable(),
   events: z.array(z.object({ sequence: z.number().int(), kind: z.string(), detail: z.unknown(), created_ms: z.number().int() })), next: z.number().int().nullable() });
@@ -2007,6 +2094,16 @@ export const ardentStudioBrowserRoutes: readonly ArdentStudioBrowserRoute[] = [
   { method: 'POST', path: '/agents/{agentRef}/cognition/runs', requestBody: 'json', request: cognitionStudySchema, response: cognitionAdmissionSchema, permissions: AGENTS_ADMIN, idempotent: true, successStatus: 201 },
   { method: 'GET', path: '/agents/{agentRef}/cognition/runs/{runId}', query: cognitionCursorSchema, response: cognitionEventsSchema, permissions: READ, idempotent: false },
   { method: 'POST', path: '/agents/{agentRef}/cognition/runs/{runId}/cancel', requestBody: 'json', request: z.object({}).strict(), response: cognitionAdmissionSchema, permissions: AGENTS_ADMIN, idempotent: true },
+  { method: 'GET', path: '/agents/{agentRef}/cognition/lab', response: cognitionLabSchema, permissions: READ, idempotent: false, note: 'Lucent status relayed by Magnus (GET plugins/lucent/status, node agent studio 7). Never fails for a missing relay: operator.available is false with a code and reason.' },
+  { method: 'GET', path: '/agents/{agentRef}/cognition/beliefs', query: cognitionBeliefQuerySchema, response: cognitionBeliefsSchema, permissions: READ, idempotent: false, note: 'Current head of each belief lineage, newest first. 409 MAGNUS_UPGRADE_REQUIRED or AGENT_UPGRADE_REQUIRED without the relay.' },
+  { method: 'GET', path: '/agents/{agentRef}/cognition/beliefs/{revision}', response: cognitionBeliefLineageSchema, permissions: READ, idempotent: false },
+  { method: 'GET', path: '/agents/{agentRef}/cognition/strategies', response: cognitionStrategiesSchema, permissions: READ, idempotent: false, note: 'Authored strategies with their safety-screen verdict and experiment eligibility.' },
+  { method: 'GET', path: '/agents/{agentRef}/cognition/reviews', query: cognitionReviewQuerySchema, response: cognitionReviewsSchema, permissions: READ, idempotent: false },
+  { method: 'POST', path: '/agents/{agentRef}/cognition/reviews/{reviewId}', requestBody: 'json', request: cognitionReviewDecisionSchema, response: lucentReviewSchema, permissions: AGENTS_ADMIN, idempotent: true, note: 'Magnus lucent-review with the acting person, a linked Magnus ADMIN. Approval only lets that strategy revision enter experiments. 409 LUCENT_CONFLICT when the review is decided or the revision is stale.' },
+  { method: 'PUT', path: '/agents/{agentRef}/cognition/mode', requestBody: 'json', request: cognitionModeRequestSchema, response: lucentStatusSchema, permissions: AGENTS_ADMIN, idempotent: true, note: 'Magnus lucent-mode with the acting person, a linked Magnus ADMIN. off stops a running study.' },
+  { method: 'POST', path: '/agents/{agentRef}/cognition/rollback', requestBody: 'json', request: cognitionRollbackRequestSchema, response: lucentStatusSchema, permissions: AGENTS_ADMIN, idempotent: true, note: 'Magnus lucent-rollback: reverts the active policy to its prior revision. 409 LUCENT_CONFLICT when revision is no longer active.' },
+  { method: 'POST', path: '/agents/{agentRef}/cognition/challenges', requestBody: 'json', request: cognitionChallengeRequestSchema, response: cognitionChallengeResponseSchema, permissions: AGENTS_ADMIN, idempotent: true, successStatus: 201, note: '409 LUCENT_CONFLICT when the revision is not its lineage\'s head; 409 CHALLENGE_PACKET_UNAVAILABLE when Lucent would not score the packet for this belief (write a challenge task instead).' },
+  { method: 'POST', path: '/agents/{agentRef}/cognition/challenges/{taskId}/score', requestBody: 'json', request: cognitionChallengeScoreRequestSchema, response: cognitionChallengeScoreSchema, permissions: AGENTS_ADMIN, idempotent: true, note: 'Magnus lucent-challenge: Lucent\'s evidence for a completed packet challenge (it scores on completion; this reads or completes it). 409 CHALLENGE_NOT_SCORED when Lucent has no score.' },
   { method: 'GET', path: '/agents/{agentRef}/development', query: developmentQuerySchema, response: developmentResponseSchema, permissions: READ, idempotent: false },
   { method: 'POST', path: '/agents/{agentRef}/development/{recordId}/comments', requestBody: 'json', request: createDevelopmentCommentRequestSchema, response: createDevelopmentCommentResponseSchema, permissions: WRITE, idempotent: true, successStatus: 201 },
 

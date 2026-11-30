@@ -234,7 +234,9 @@ export type ArdentResource =
   // studio >= 2
   | `tasks/${string}/artifacts` | `artifacts/${string}/manifest` | 'development'
   // studio >= 4 with the profile's runtime level (ARDENT_RUNTIME_LEVELS)
-  | `tasks/${string}/recovery` | `tasks/${string}/lineage` | `artifacts/${string}/renditions`;
+  | `tasks/${string}/recovery` | `tasks/${string}/lineage` | `artifacts/${string}/renditions`
+  // studio >= 7: Lucent's operator reads (LUCENT_READ_PATTERN)
+  | `plugins/lucent/${string}`;
 
 /** Actions released Magnus accepts on POST …/action (an ADMIN person; a service identity gets the Studio subset below). */
 export const RELEASED_ACTIONS = ['profile-create', 'config-validate', 'config-save', 'peer-validate', 'peer-save', 'identity-save', 'identity-restore',
@@ -247,7 +249,30 @@ export const RELEASED_ACTIONS = ['profile-create', 'config-validate', 'config-sa
 export const STUDIO_ACTIONS = ['session-open', 'mission-submit', 'task-pause', 'task-resume', 'preview-submit', 'development-note', 'skill-install'] as const;
 /** Actions of the Ardent 3.2.0 runtime contracts (Magnus 3.3.0, studio >= 4): task-recovery needs the profile's recovery >= 1. */
 export const RUNTIME_ACTIONS = ['task-recovery'] as const;
-export type MagnusArdentAction = typeof RELEASED_ACTIONS[number] | typeof STUDIO_ACTIONS[number] | typeof RUNTIME_ACTIONS[number];
+/**
+ * Lucent operator actions (Magnus with node agent studio >= 7). A service identity runs them only for a linked
+ * Magnus ADMIN. A Magnus without them answers 400 "Invalid Ardent action"; its reads answer 403 to a service.
+ */
+export const LUCENT_ACTIONS = ['lucent-mode', 'lucent-rollback', 'lucent-review', 'lucent-challenge', 'lucent-strategy'] as const;
+export type LucentAction = typeof LUCENT_ACTIONS[number];
+export type MagnusArdentAction = typeof RELEASED_ACTIONS[number] | typeof STUDIO_ACTIONS[number] | typeof RUNTIME_ACTIONS[number] | LucentAction;
+/**
+ * The Lucent reads Magnus relays (its ARDENT_LUCENT_READ_PATTERN), and their action bodies (ardentLucentActionBodies).
+ * Kept here until a published @hivemagnus/magnus-contracts carries them; they must match Magnus's exactly.
+ */
+export const LUCENT_READ_PATTERN = /^plugins\/lucent\/(?:status|runs\/[0-9a-f-]{36}|beliefs(?:\/[0-9a-f-]{36})?|strategies|reviews|projections\/[0-9a-f-]{36})$/u;
+const lucentUuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu);
+export const lucentActionBodies: Readonly<Record<LucentAction, z.ZodType>> = {
+  'lucent-mode': z.object({ mode: z.enum(['off', 'observe', 'advise', 'automatic-within-policy']) }).strict(),
+  'lucent-rollback': z.object({ revision: lucentUuid }).strict(),
+  'lucent-review': z.object({ decision: z.enum(['approve', 'reject']), note: z.string().trim().max(1000).optional() }).strict(),
+  'lucent-challenge': z.object({ task: lucentUuid, revision: lucentUuid }).strict(),
+  'lucent-strategy': z.object({
+    text: z.string().trim().min(1).max(4000), scope: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/u),
+    applicability: z.string().trim().max(600).optional(), hypothesis: z.string().min(1).max(128).nullable().optional(),
+    parent: lucentUuid.nullable().optional(), owner: z.string().min(1).max(128).optional(),
+  }).strict(),
+};
 /** A configuration value a service's config-save may change (ARDENT_SERVICE_CONFIG_PATHS); anything else answers 403 CONFIG_PATH_FORBIDDEN. */
 export type ArdentServiceConfigPath = typeof ARDENT_SERVICE_CONFIG_PATHS[number];
 /**
@@ -335,6 +360,24 @@ export class MagnusClient {
     for (const [key, value] of Object.entries(context.query ?? {})) if (value !== undefined) query.set(key, String(value));
     const suffix = query.size ? `?${query}` : '';
     return this.json('GET', `/api/v1/ardent/installations/${nodeId}/profiles/${profile}/${resource}${suffix}`, context);
+  }
+
+  /** A Lucent operator read (studio >= 7). Lucent answers it with its own JSON, which the caller validates. */
+  async lucentRead(ref: string, path: string, context: CallContext & { query?: Record<string, string | number | undefined> } = {}): Promise<unknown> {
+    const resource = `plugins/lucent/${path}`;
+    if (!LUCENT_READ_PATTERN.test(resource)) throw new MagnusError('Invalid Lucent read', 400, 'VALIDATION_ERROR');
+    const { nodeId, profile } = parseAgentRef(ref);
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(context.query ?? {})) if (value !== undefined) query.set(key, String(value));
+    const suffix = query.size ? `?${query}` : '';
+    return this.json('GET', `/api/v1/ardent/installations/${nodeId}/profiles/${profile}/${resource}${suffix}`, context);
+  }
+
+  /** A Lucent operator action (studio >= 7), checked against the body Magnus accepts. */
+  async lucentAction(ref: string, action: LucentAction, input: { target?: string; body: unknown }, context: CallContext = {}): Promise<unknown> {
+    const body = validated(lucentActionBodies[action], input.body, action);
+    if (input.target !== undefined) uuid(input.target);
+    return this.action(ref, action, { ...(input.target !== undefined ? { target: input.target } : {}), body }, context);
   }
 
   async status(ref: string, context: CallContext = {}) { return ardentStatusSchema.parse(await this.resource(ref, 'status', context)); }

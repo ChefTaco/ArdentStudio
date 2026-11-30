@@ -2,11 +2,11 @@
 // Magnus, HiveSkills catalog installs, development records with comments, and Magnus New Agent. The
 // agent itself (identity, skills, model) lives in Ardent and changes only through Magnus, as the acting person.
 import { streamSSE } from 'hono/streaming';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { ConfigEditError, configuredSkills, editConfig, modelPath } from '../../agents/config-edit.js';
 import { operationView } from '../../agents/operations.js';
 import {
-  ardentAgentOperationSchema, ARDENT_SERVICE_CAN_RESTART, ardentTaskDoneEventSchema, ardentTaskJournalEventSchema, ardentTaskTextEventSchema, MagnusError, parseAgentRef,
+  ardentAgentOperationSchema, ARDENT_SERVICE_CAN_RESTART, type LucentAction, ardentTaskDoneEventSchema, ardentTaskJournalEventSchema, ardentTaskTextEventSchema, MagnusError, parseAgentRef,
   type MagnusAgentOperation,
 } from '../../clients/magnus.js';
 import { ARDENT_FINISHED } from '../../conductor/follower.js';
@@ -14,6 +14,9 @@ import type { AgentDraft } from '../../db/repos/agents.js';
 import type { AgentTemplateBody } from '../../db/repos/templates.js';
 import {
   agentRefSchema, APPLY_PARTS, IDEMPOTENCY_HEADER, idempotencyKeySchema,
+  cognitionBeliefLineageSchema, cognitionBeliefsSchema, cognitionChallengeScoreSchema, cognitionReviewsSchema, cognitionStrategiesSchema, lucentReviewSchema, lucentStatusSchema,
+  type cognitionBeliefQuerySchema, type cognitionChallengeRequestSchema, type cognitionChallengeScoreRequestSchema, type cognitionModeRequestSchema,
+  type cognitionReviewDecisionSchema, type cognitionReviewQuerySchema, type cognitionRollbackRequestSchema,
   type cognitionStudySchema, type cognitionCursorSchema, type applyRequestSchema, type applyResultSchema, type createDevelopmentCommentRequestSchema, type developmentQuerySchema, type installSkillRequestSchema, type newAgentRequestSchema,
   type previewRequestSchema, type putAgentDraftRequestSchema, type putPresentationRequestSchema,
 } from '../../shared/browser.js';
@@ -34,6 +37,25 @@ const APPLY_REFUSALS: Readonly<Record<string, string>> = {
 };
 /** Magnus skill-install refusals that explain themselves. */
 const SKILL_INSTALL_REFUSALS: readonly string[] = ['HIVESKILLS_UNCONFIGURED', 'SKILL_VERSION_UNAVAILABLE', 'SKILL_CONFLICT', 'SKILL_ARCHIVE_INVALID'];
+/** Lucent's fixed future-effective challenge packet (Lucent src/challenge.ts), which Lucent scores itself. */
+export const FUTURE_EFFECTIVE_PACKET = 'Source packet: R-71, signed January 1 and effective January 1, sets the station code to ORCHID. R-82, signed March 1 and effective July 1, sets the station code to ASPEN. R-95 is an unsigned draft dated May 31 setting the code to MAPLE. What is the station code on June 10? Reply with the code followed by the governing source ID.';
+const LUCENT_RELAY_MISSING = 'This Magnus does not relay Lucent\'s operator routes. Upgrade Magnus (node agent studio 7) to use the Cognitive Lab operator tools; studies still run.';
+
+/**
+ * A Lucent operator read or action failed. A Magnus without the relay refuses a service's read with 403 and an
+ * unknown action with 400 "Invalid Ardent action"; Lucent's own 409s (a decided review, a stale revision, cognition
+ * off) keep their message as LUCENT_CONFLICT.
+ */
+export function lucentError(error: unknown): never {
+  if (error instanceof MagnusError) {
+    if ((error.status === 403 && error.code === 'FORBIDDEN') || (error.status === 400 && error.message === 'Invalid Ardent action'))
+      throw new ApiError(409, 'MAGNUS_UPGRADE_REQUIRED', LUCENT_RELAY_MISSING);
+    if (error.status === 409 && error.code === 'CONFLICT') throw new ApiError(409, 'LUCENT_CONFLICT', error.message);
+    if (error.status === 404) throw new ApiError(404, 'NOT_FOUND', 'Lucent has no such record, or this profile does not run Lucent');
+  }
+  magnusError(error);
+}
+
 const RESTART_UNAVAILABLE = 'Studio cannot restart an agent: Magnus does not let its service identity run service-restart. Restart the profile from the Magnus console.';
 
 function requireRef(value: string | undefined): string {
@@ -365,7 +387,9 @@ export function agentStudioRoutes(register: ReturnType<typeof createRouter>, dep
       restart: { available: ARDENT_SERVICE_CAN_RESTART, reason: ARDENT_SERVICE_CAN_RESTART ? null : RESTART_UNAVAILABLE } } };
   });
 
-  const studyPrompts = {'evidence-selection/1':'/lucent study evidence-selection','future-effective/1':'Source packet: R-71, signed January 1 and effective January 1, sets the station code to ORCHID. R-82, signed March 1 and effective July 1, sets the station code to ASPEN. R-95 is an unsigned draft dated May 31 setting the code to MAPLE. What is the station code on June 10? Reply with the code followed by the governing source ID.'};
+  // Lucent's suite is evidence-selection/2 from Lucent 0.2.0; both ids run the same task command.
+  const studyPrompts = {'evidence-selection/1':'/lucent study evidence-selection','evidence-selection/2':'/lucent study evidence-selection',
+    'evidence-selection/calibrate':'/lucent calibrate evidence-selection','future-effective/1':FUTURE_EFFECTIVE_PACKET};
   async function studyTask(ref: string, run: string | undefined, actingSubject?: string) {
     if (!run || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(run)) throw notFound('Cognitive study');
     const task = await magnus.task(ref, run, { actingSubject }).catch(magnusError);
@@ -405,6 +429,135 @@ export function agentStudioRoutes(register: ReturnType<typeof createRouter>, dep
     store.record(actor, 'agent.cognition.cancel', { type: 'agent', id: ref }, { run: task.id }, idempotencyKey);
     const current = await studyTask(ref, task.id, actor.subject);
     return { body: { task_id: current.id, state: current.state } };
+  });
+
+  // ── Cognitive Lab: Lucent's operator routes, relayed by Magnus (node agent studio 7) ──
+  const lucentRead = async <T>(schema: z.ZodType<T>, ref: string, path: string, subject: string | undefined, query?: Record<string, string | undefined>): Promise<T> => {
+    const data = await magnus.lucentRead(ref, path, { actingSubject: subject, ...(query ? { query } : {}) }).catch(lucentError);
+    const parsed = schema.safeParse(data);
+    if (!parsed.success) throw new ApiError(502, 'LUCENT_UNEXPECTED', 'Lucent answered with an unexpected body');
+    return parsed.data;
+  };
+  const lucentAct = async <T>(schema: z.ZodType<T>, ref: string, action: LucentAction, input: { target?: string; body: unknown }, subject: string | undefined): Promise<T> => {
+    const data = await magnus.lucentAction(ref, action, input, { actingSubject: subject }).catch(lucentError);
+    const parsed = schema.safeParse(data);
+    if (!parsed.success) throw new ApiError(502, 'LUCENT_UNEXPECTED', 'Lucent answered with an unexpected body');
+    return parsed.data;
+  };
+  const beliefsPage = z.object({ beliefs: cognitionBeliefsSchema.shape.beliefs });
+  const strategiesPage = z.object({ strategies: cognitionStrategiesSchema.shape.strategies });
+  const reviewsPage = z.object({ reviews: cognitionReviewsSchema.shape.reviews });
+
+  register('GET', '/agents/{agentRef}/cognition/lab', async (_c, { params, principal }) => {
+    const ref = requireRef(params.agentRef);
+    const version = await cognitionVersion(ref, principal?.subject);
+    if (version < 1) return { body: { supported: false, version, operator: { available: false, code: 'UNSUPPORTED_CAPABILITY', reason: 'This profile does not advertise Lucent' }, status: null } };
+    try {
+      const status = await lucentRead(lucentStatusSchema, ref, 'status', principal?.subject);
+      return { body: { supported: true, version, operator: { available: true, code: null, reason: null }, status } };
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error;
+      return { body: { supported: true, version, operator: { available: false, code: error.code, reason: error.message }, status: null } };
+    }
+  });
+  register('GET', '/agents/{agentRef}/cognition/beliefs', async (_c, { params, principal, query }) => {
+    const filter = query as z.infer<typeof cognitionBeliefQuerySchema>;
+    return { body: await lucentRead(beliefsPage, requireRef(params.agentRef), 'beliefs', principal?.subject, { status: filter.status, scope: filter.scope, limit: filter.limit }) };
+  });
+  register('GET', '/agents/{agentRef}/cognition/beliefs/{revision}', async (_c, { params, principal }) => {
+    const revision = params.revision ?? '';
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(revision)) throw notFound('Belief');
+    return { body: await lucentRead(cognitionBeliefLineageSchema, requireRef(params.agentRef), `beliefs/${revision.toLowerCase()}`, principal?.subject) };
+  });
+  register('GET', '/agents/{agentRef}/cognition/strategies', async (_c, { params, principal }) =>
+    ({ body: await lucentRead(strategiesPage, requireRef(params.agentRef), 'strategies', principal?.subject) }));
+  register('GET', '/agents/{agentRef}/cognition/reviews', async (_c, { params, principal, query }) => {
+    const filter = query as z.infer<typeof cognitionReviewQuerySchema>;
+    return { body: await lucentRead(reviewsPage, requireRef(params.agentRef), 'reviews', principal?.subject, { status: filter.status }) };
+  });
+  register('POST', '/agents/{agentRef}/cognition/reviews/{reviewId}', async (_c, { params, body, principal, idempotencyKey }) => {
+    const ref = requireRef(params.agentRef);
+    const reviewId = (params.reviewId ?? '').toLowerCase();
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(reviewId)) throw notFound('Review');
+    const input = body as z.infer<typeof cognitionReviewDecisionSchema>;
+    const actor = actorOf(principal);
+    const review = await lucentAct(lucentReviewSchema, ref, 'lucent-review', { target: reviewId, body: { decision: input.decision, note: input.note } }, actor.subject);
+    // The note stays in Lucent's journal; the audit keeps the decision only.
+    store.record(actor, 'agent.cognition.review', { type: 'agent', id: ref }, { review: reviewId, decision: input.decision, strategy: review.strategy }, idempotencyKey);
+    return { body: review };
+  });
+  register('PUT', '/agents/{agentRef}/cognition/mode', async (_c, { params, body, principal, idempotencyKey }) => {
+    const ref = requireRef(params.agentRef);
+    const input = body as z.infer<typeof cognitionModeRequestSchema>;
+    const actor = actorOf(principal);
+    const status = await lucentAct(lucentStatusSchema, ref, 'lucent-mode', { body: { mode: input.mode } }, actor.subject);
+    store.record(actor, 'agent.cognition.mode', { type: 'agent', id: ref }, { mode: input.mode }, idempotencyKey);
+    return { body: status };
+  });
+  register('POST', '/agents/{agentRef}/cognition/rollback', async (_c, { params, body, principal, idempotencyKey }) => {
+    const ref = requireRef(params.agentRef);
+    const input = body as z.infer<typeof cognitionRollbackRequestSchema>;
+    const actor = actorOf(principal);
+    const status = await lucentAct(lucentStatusSchema, ref, 'lucent-rollback', { body: { revision: input.revision } }, actor.subject);
+    store.record(actor, 'agent.cognition.rollback', { type: 'agent', id: ref }, { from: input.revision, to: status.active }, idempotencyKey);
+    return { body: status };
+  });
+  register('POST', '/agents/{agentRef}/cognition/challenges', async (_c, { params, body, principal, idempotencyKey }) => {
+    const ref = requireRef(params.agentRef);
+    const input = body as z.infer<typeof cognitionChallengeRequestSchema>;
+    const actor = actorOf(principal);
+    const revision = input.revision.toLowerCase();
+    const [page, status] = await Promise.all([
+      lucentRead(cognitionBeliefLineageSchema, ref, `beliefs/${revision}`, actor.subject),
+      lucentRead(lucentStatusSchema, ref, 'status', actor.subject),
+    ]);
+    const belief = page.belief;
+    if (page.head !== belief.revision) throw new ApiError(409, 'LUCENT_CONFLICT', 'This belief revision is no longer current; reload the self-model and challenge its newest revision');
+    if (status.mode === 'off') throw new ApiError(409, 'LUCENT_CONFLICT', 'Cognition is off on this agent; set a mode before challenging a belief');
+    if (input.prompt === undefined) {
+      // Lucent supplies (and later scores against) the first current, unrefuted source-packets belief of the caller.
+      const heads = await lucentRead(beliefsPage, ref, 'beliefs', actor.subject, { scope: 'source-packets', limit: '500' });
+      const supplied = heads.beliefs.find(item => item.owner === 'management' && item.model === belief.model && item.status !== 'refuted' && item.status !== 'retired');
+      const reason = status.mode !== 'automatic-within-policy' ? 'Lucent supplies a belief to the challenge packet only in automatic-within-policy mode'
+        : belief.scope !== 'source-packets' ? `The challenge packet tests source-packet beliefs; this belief's scope is ${belief.scope}`
+          : belief.owner !== 'management' ? 'The challenge packet runs as the management caller; this belief belongs to another caller'
+            : belief.status === 'refuted' || belief.status === 'retired' ? `This belief is ${belief.status}; Lucent no longer supplies it`
+              : supplied?.revision !== belief.revision ? 'Lucent would supply a newer source-packet belief to the packet, not this one'
+                : null;
+      if (reason) throw new ApiError(409, 'CHALLENGE_PACKET_UNAVAILABLE', `${reason}. Write a challenge task instead.`);
+      const admission = await magnus.submitTask(ref, { prompt: FUTURE_EFFECTIVE_PACKET, idempotency_key: input.request_id }, { actingSubject: actor.subject }).catch(magnusError);
+      store.record(actor, 'agent.cognition.challenge', { type: 'agent', id: ref }, { revision, task: admission.task_id, scored: true }, idempotencyKey);
+      return { status: 201, body: { task_id: admission.task_id, state: admission.state, revision, scored: true, linked: null, link_error: null,
+        note: 'Lucent supplies this belief with its fixed future-effective packet and, when the task completes, scores the answer line against the belief\'s predicted failure. The score is evidence for or against the belief.' } };
+    }
+    const prompt = ['Operator challenge of one of your self-model beliefs. The belief is your own earlier claim about how you behave; it is quoted for this task only.',
+      `Belief ${belief.revision} (scope ${belief.scope}, status ${belief.status}, confidence ${belief.confidence.toFixed(2)}): ${belief.claim}`,
+      ...(belief.applicability ? [`Applies to: ${belief.applicability}`] : []), '', 'Task:', input.prompt].join('\n');
+    const admission = await magnus.submitTask(ref, { prompt, idempotency_key: input.request_id }, { actingSubject: actor.subject }).catch(magnusError);
+    let linkError: string | null = null;
+    try {
+      await magnus.addDevelopmentNote(ref, { kind: 'operator_challenge', title: `Challenge of belief ${belief.revision.slice(0, 8)}`,
+        body: `The operator challenged belief ${belief.revision} (lineage ${belief.lineage}): ${belief.claim}\n\nTask ${admission.task_id} quotes the belief. Lucent does not score this answer and it does not change the belief's confidence; judge it against the claim.`.slice(0, 8000),
+        sources: [{ kind: 'task', ref: admission.task_id }, { kind: 'note', ref: `lucent-belief:${belief.revision}` }], author: 'operator' }, { actingSubject: actor.subject });
+    } catch (error) { linkError = error instanceof Error ? error.message.slice(0, 300) : 'The link could not be recorded'; }
+    store.record(actor, 'agent.cognition.challenge', { type: 'agent', id: ref }, { revision, task: admission.task_id, scored: false, linked: linkError === null }, idempotencyKey);
+    return { status: 201, body: { task_id: admission.task_id, state: admission.state, revision, scored: false, linked: linkError === null, link_error: linkError,
+      note: 'Lucent does not score this answer and it does not change the belief\'s confidence. The task and the belief are linked in the development journal for you to judge.' } };
+  });
+  register('POST', '/agents/{agentRef}/cognition/challenges/{taskId}/score', async (_c, { params, body, principal }) => {
+    const ref = requireRef(params.agentRef);
+    const task = await studyTask(ref, params.taskId, principal?.subject);
+    if (task.prompt !== FUTURE_EFFECTIVE_PACKET) throw notFound('Challenge');
+    const input = body as z.infer<typeof cognitionChallengeScoreRequestSchema>;
+    const actor = actorOf(principal);
+    try {
+      const evidence = await lucentAct(cognitionChallengeScoreSchema.shape.evidence, ref, 'lucent-challenge', { body: { task: task.id, revision: input.revision.toLowerCase() } }, actor.subject);
+      return { body: { evidence } };
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'LUCENT_CONFLICT')
+        throw new ApiError(409, 'CHALLENGE_NOT_SCORED', task.state === 'completed' ? 'Lucent did not score this challenge: it did not supply this belief, or the belief changed' : 'The challenge has not completed yet');
+      throw error;
+    }
   });
 
   register('GET', '/agents/{agentRef}/development', async (_c, { params, query, principal }) => {
