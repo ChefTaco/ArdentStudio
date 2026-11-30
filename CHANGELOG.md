@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- Cognitive Lab operator routes, through Magnus's Lucent relay (Magnus with node agent Studio
+  level 7): Lucent status, belief heads and lineages, authored strategies with their safety-screen
+  verdicts, the review queue and review decisions, mode changes and policy rollback, all for a
+  linked Magnus ADMIN. Without the relay `GET …/cognition/lab` reports why and the other routes
+  answer 409 `MAGNUS_UPGRADE_REQUIRED` or `AGENT_UPGRADE_REQUIRED`.
+- Belief challenges: the scored future-effective packet when Lucent will supply and score that
+  belief, or an operator-written task that quotes the belief, runs unscored and is linked to it in
+  the development journal.
+- Studies `evidence-selection/2` (Lucent's current suite id) and `evidence-selection/calibrate`
+  (Lucent's calibration run); `evidence-selection/1` still works.
+
 ## 0.10.0
 
 ### Added

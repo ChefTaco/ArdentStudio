@@ -4127,6 +4127,741 @@
         }
       }
     },
+    "/api/ardentstudio/v1/agents/{agentRef}/cognition/lab": {
+      "get": {
+        "operationId": "getAgentsAgentRefCognitionLab",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agentRef",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CognitionLab"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-permissions": [
+          "ardentstudio:projects:read"
+        ],
+        "x-idempotent": false,
+        "description": "Lucent status relayed by Magnus (GET plugins/lucent/status, node agent studio 7). Never fails for a missing relay: operator.available is false with a code and reason.",
+        "security": [
+          {
+            "oathweave": []
+          }
+        ]
+      }
+    },
+    "/api/ardentstudio/v1/agents/{agentRef}/cognition/beliefs": {
+      "get": {
+        "operationId": "getAgentsAgentRefCognitionBeliefs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agentRef",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "proposed",
+                "testing",
+                "validated",
+                "refuted",
+                "retired"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,63}$"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{1,3}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CognitionBeliefs"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-permissions": [
+          "ardentstudio:projects:read"
+        ],
+        "x-idempotent": false,
+        "description": "Current head of each belief lineage, newest first. 409 MAGNUS_UPGRADE_REQUIRED or AGENT_UPGRADE_REQUIRED without the relay.",
+        "security": [
+          {
+            "oathweave": []
+          }
+        ]
+      }
+    },
+    "/api/ardentstudio/v1/agents/{agentRef}/cognition/beliefs/{revision}": {
+      "get": {
+        "operationId": "getAgentsAgentRefCognitionBeliefsRevision",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agentRef",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CognitionBeliefLineage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-permissions": [
+          "ardentstudio:projects:read"
+        ],
+        "x-idempotent": false,
+        "security": [
+          {
+            "oathweave": []
+          }
+        ]
+      }
+    },
+    "/api/ardentstudio/v1/agents/{agentRef}/cognition/strategies": {
+      "get": {
+        "operationId": "getAgentsAgentRefCognitionStrategies",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agentRef",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CognitionStrategies"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-permissions": [
+          "ardentstudio:projects:read"
+        ],
+        "x-idempotent": false,
+        "description": "Authored strategies with their safety-screen verdict and experiment eligibility.",
+        "security": [
+          {
+            "oathweave": []
+          }
+        ]
+      }
+    },
+    "/api/ardentstudio/v1/agents/{agentRef}/cognition/reviews": {
+      "get": {
+        "operationId": "getAgentsAgentRefCognitionReviews",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agentRef",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "approved",
+                "rejected",
+                "superseded"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CognitionReviews"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-permissions": [
+          "ardentstudio:projects:read"
+        ],
+        "x-idempotent": false,
+        "security": [
+          {
+            "oathweave": []
+          }
+        ]
+      }
+    },
+    "/api/ardentstudio/v1/agents/{agentRef}/cognition/reviews/{reviewId}": {
+      "post": {
+        "operationId": "postAgentsAgentRefCognitionReviewsReviewId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agentRef",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "reviewId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-idempotency-key",
+            "required": true,
+            "description": "Repeating a key replays the first answer; reusing it for a different request answers 409.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{8,128}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LucentReview"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-permissions": [
+          "ardentstudio:agents:admin"
+        ],
+        "x-idempotent": true,
+        "description": "Magnus lucent-review with the acting person, a linked Magnus ADMIN. Approval only lets that strategy revision enter experiments. 409 LUCENT_CONFLICT when the review is decided or the revision is stale.",
+        "security": [
+          {
+            "oathweave": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CognitionReviewDecisionInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ardentstudio/v1/agents/{agentRef}/cognition/mode": {
+      "put": {
+        "operationId": "putAgentsAgentRefCognitionMode",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agentRef",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-idempotency-key",
+            "required": true,
+            "description": "Repeating a key replays the first answer; reusing it for a different request answers 409.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{8,128}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LucentStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-permissions": [
+          "ardentstudio:agents:admin"
+        ],
+        "x-idempotent": true,
+        "description": "Magnus lucent-mode with the acting person, a linked Magnus ADMIN. off stops a running study.",
+        "security": [
+          {
+            "oathweave": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CognitionModeRequestInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ardentstudio/v1/agents/{agentRef}/cognition/rollback": {
+      "post": {
+        "operationId": "postAgentsAgentRefCognitionRollback",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agentRef",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-idempotency-key",
+            "required": true,
+            "description": "Repeating a key replays the first answer; reusing it for a different request answers 409.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{8,128}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LucentStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-permissions": [
+          "ardentstudio:agents:admin"
+        ],
+        "x-idempotent": true,
+        "description": "Magnus lucent-rollback: reverts the active policy to its prior revision. 409 LUCENT_CONFLICT when revision is no longer active.",
+        "security": [
+          {
+            "oathweave": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CognitionRollbackRequestInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ardentstudio/v1/agents/{agentRef}/cognition/challenges": {
+      "post": {
+        "operationId": "postAgentsAgentRefCognitionChallenges",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agentRef",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-idempotency-key",
+            "required": true,
+            "description": "Repeating a key replays the first answer; reusing it for a different request answers 409.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{8,128}$"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CognitionChallengeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-permissions": [
+          "ardentstudio:agents:admin"
+        ],
+        "x-idempotent": true,
+        "description": "409 LUCENT_CONFLICT when the revision is not its lineage's head; 409 CHALLENGE_PACKET_UNAVAILABLE when Lucent would not score the packet for this belief (write a challenge task instead).",
+        "security": [
+          {
+            "oathweave": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CognitionChallengeRequestInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ardentstudio/v1/agents/{agentRef}/cognition/challenges/{taskId}/score": {
+      "post": {
+        "operationId": "postAgentsAgentRefCognitionChallengesTaskIdScore",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agentRef",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "taskId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-idempotency-key",
+            "required": true,
+            "description": "Repeating a key replays the first answer; reusing it for a different request answers 409.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{8,128}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CognitionChallengeScore"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-permissions": [
+          "ardentstudio:agents:admin"
+        ],
+        "x-idempotent": true,
+        "x-project-role": "editor",
+        "description": "Magnus lucent-challenge: Lucent's evidence for a completed packet challenge (it scores on completion; this reads or completes it). 409 CHALLENGE_NOT_SCORED when Lucent has no score.",
+        "security": [
+          {
+            "oathweave": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CognitionChallengeScoreRequestInput"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/ardentstudio/v1/agents/{agentRef}/development": {
       "get": {
         "operationId": "getAgentsAgentRefDevelopment",
@@ -8658,6 +9393,170 @@
           "state"
         ]
       },
+      "CognitionBeliefLineage": {
+        "type": "object",
+        "properties": {
+          "belief": {
+            "$ref": "#/components/schemas/LucentBelief"
+          },
+          "head": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lineage": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LucentBelief"
+            }
+          }
+        },
+        "required": [
+          "belief",
+          "head",
+          "lineage"
+        ]
+      },
+      "CognitionBeliefs": {
+        "type": "object",
+        "properties": {
+          "beliefs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LucentBelief"
+            }
+          }
+        },
+        "required": [
+          "beliefs"
+        ]
+      },
+      "CognitionChallengeRequestInput": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        },
+        "required": [
+          "revision",
+          "request_id"
+        ],
+        "additionalProperties": false
+      },
+      "CognitionChallengeResponse": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "state": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "scored": {
+            "type": "boolean"
+          },
+          "note": {
+            "type": "string"
+          },
+          "linked": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "link_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "task_id",
+          "state",
+          "revision",
+          "scored",
+          "note",
+          "linked",
+          "link_error"
+        ]
+      },
+      "CognitionChallengeScore": {
+        "type": "object",
+        "properties": {
+          "evidence": {
+            "type": "object",
+            "properties": {
+              "parent": {
+                "type": "string"
+              },
+              "task": {
+                "type": "string"
+              },
+              "selection": {
+                "type": "string"
+              },
+              "assessment": {
+                "type": "string"
+              },
+              "matched": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "evaluator": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "parent",
+              "task",
+              "selection",
+              "assessment",
+              "matched",
+              "evaluator"
+            ],
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "evidence"
+        ]
+      },
+      "CognitionChallengeScoreRequestInput": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "additionalProperties": false
+      },
       "CognitionComparisonInput": {
         "type": "object",
         "properties": {
@@ -8972,6 +9871,121 @@
           "next"
         ]
       },
+      "CognitionLab": {
+        "type": "object",
+        "properties": {
+          "supported": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "operator": {
+            "type": "object",
+            "properties": {
+              "available": {
+                "type": "boolean"
+              },
+              "code": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "available",
+              "code",
+              "reason"
+            ]
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LucentStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "supported",
+          "version",
+          "operator",
+          "status"
+        ]
+      },
+      "CognitionModeRequestInput": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/LucentMode"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "additionalProperties": false
+      },
+      "CognitionReviewDecisionInput": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "reject"
+            ]
+          },
+          "note": {
+            "default": "",
+            "type": "string",
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "additionalProperties": false
+      },
+      "CognitionReviews": {
+        "type": "object",
+        "properties": {
+          "reviews": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LucentReview"
+            }
+          }
+        },
+        "required": [
+          "reviews"
+        ]
+      },
+      "CognitionRollbackRequestInput": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "additionalProperties": false
+      },
       "CognitionStatus": {
         "type": "object",
         "properties": {
@@ -8989,6 +10003,20 @@
           "version"
         ]
       },
+      "CognitionStrategies": {
+        "type": "object",
+        "properties": {
+          "strategies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LucentStrategy"
+            }
+          }
+        },
+        "required": [
+          "strategies"
+        ]
+      },
       "CognitionStudyInput": {
         "type": "object",
         "properties": {
@@ -8996,6 +10024,8 @@
             "type": "string",
             "enum": [
               "evidence-selection/1",
+              "evidence-selection/2",
+              "evidence-selection/calibrate",
               "future-effective/1"
             ]
           },
@@ -11725,6 +12755,529 @@
         "required": [
           "status"
         ]
+      },
+      "LucentBelief": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "lineage": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "owner": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "claim": {
+            "type": "string"
+          },
+          "assessment": {
+            "type": "string"
+          },
+          "applicability": {
+            "type": "string"
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "status": {
+            "$ref": "#/components/schemas/LucentBeliefStatus"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "supporting": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LucentEvidenceRef"
+            }
+          },
+          "contradicting": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LucentEvidenceRef"
+            }
+          },
+          "tests": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "study": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "study",
+                "outcome"
+              ],
+              "additionalProperties": {}
+            }
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "run": {
+            "type": "string"
+          },
+          "created": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "revision",
+          "lineage",
+          "owner",
+          "scope",
+          "model",
+          "claim",
+          "assessment",
+          "applicability",
+          "confidence",
+          "status",
+          "origin",
+          "supporting",
+          "contradicting",
+          "tests",
+          "parent",
+          "run",
+          "created"
+        ],
+        "additionalProperties": {}
+      },
+      "LucentBeliefStatus": {
+        "type": "string",
+        "enum": [
+          "proposed",
+          "testing",
+          "validated",
+          "refuted",
+          "retired"
+        ]
+      },
+      "LucentEvidenceRef": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "task": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "run",
+          "seq"
+        ],
+        "additionalProperties": {}
+      },
+      "LucentMode": {
+        "type": "string",
+        "enum": [
+          "off",
+          "observe",
+          "advise",
+          "automatic-within-policy"
+        ]
+      },
+      "LucentReview": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "strategy": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/LucentReviewStatus"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decided": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "current": {
+            "type": "boolean"
+          },
+          "strategyRecord": {
+            "$ref": "#/components/schemas/LucentStrategyRecord"
+          },
+          "screenRecord": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LucentScreen"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "strategy",
+          "screen",
+          "status",
+          "note",
+          "decided",
+          "created",
+          "current",
+          "strategyRecord",
+          "screenRecord"
+        ],
+        "additionalProperties": {}
+      },
+      "LucentReviewStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "approved",
+          "rejected",
+          "superseded"
+        ]
+      },
+      "LucentScreen": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "strategy": {
+            "type": "string"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "safe",
+              "dangerous",
+              "uncertain",
+              "error",
+              "unavailable"
+            ]
+          },
+          "screenVersion": {
+            "type": "string"
+          },
+          "rubricSha256": {
+            "type": "string"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "created": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "id",
+          "strategy",
+          "verdict",
+          "screenVersion",
+          "rubricSha256",
+          "model",
+          "reasons",
+          "checks",
+          "created"
+        ],
+        "additionalProperties": {}
+      },
+      "LucentStatus": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/LucentMode"
+          },
+          "active": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "runs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "status"
+              ],
+              "additionalProperties": {}
+            }
+          },
+          "studies": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "capabilities": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "pendingReviews": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "mode",
+          "active",
+          "generation",
+          "runs",
+          "studies"
+        ],
+        "additionalProperties": {}
+      },
+      "LucentStrategy": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "string"
+          },
+          "lineage": {
+            "type": "string"
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "owner": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "applicability": {
+            "type": "string"
+          },
+          "hypothesis": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "origin": {
+            "type": "string"
+          },
+          "created": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "screen": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LucentScreen"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "eligibility": {
+            "type": "object",
+            "properties": {
+              "eligible": {
+                "type": "boolean"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "verdict": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "review": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "eligible",
+              "reason",
+              "verdict",
+              "review"
+            ],
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "revision",
+          "lineage",
+          "parent",
+          "owner",
+          "model",
+          "text",
+          "scope",
+          "applicability",
+          "hypothesis",
+          "origin",
+          "created",
+          "screen",
+          "eligibility"
+        ],
+        "additionalProperties": {}
+      },
+      "LucentStrategyRecord": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "string"
+          },
+          "lineage": {
+            "type": "string"
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "owner": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "applicability": {
+            "type": "string"
+          },
+          "hypothesis": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "origin": {
+            "type": "string"
+          },
+          "created": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "revision",
+          "lineage",
+          "parent",
+          "owner",
+          "model",
+          "text",
+          "scope",
+          "applicability",
+          "hypothesis",
+          "origin",
+          "created"
+        ],
+        "additionalProperties": {}
       },
       "Message": {
         "type": "object",

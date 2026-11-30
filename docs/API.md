@@ -68,9 +68,9 @@ Base path: `/api/ardentstudio/v1`. The authoritative contract is
 | Team | `GET /projects/:id/team`, `POST /projects/:id/team/validate`, `GET …/team/proposals`, `GET …/team/proposals/:proposalId` | projects:read |
 | | `PUT /projects/:id/team/draft`, `POST …/team/publish`, `POST …/team/apply-template`, `POST …/team/propose` | projects:write |
 | | `POST …/team/save-as-template` | projects:read + templates:write |
-| Agents | `GET /agents`, `GET /agents/:ref/presentation`, `GET /agents/:ref/draft`, `GET /agents/:ref/development`, `GET /agents/operations/:id` | projects:read |
+| Agents | `GET /agents`, `GET /agents/:ref/presentation`, `GET /agents/:ref/draft`, `GET /agents/:ref/development`, `GET /agents/operations/:id`, `GET /agents/:ref/cognition` and its `lab`, `beliefs`, `beliefs/:revision`, `strategies`, `reviews` and `runs/:runId` reads | projects:read |
 | | `PUT /agents/:ref/presentation`, `PUT`/`DELETE /agents/:ref/draft`, `POST /agents/:ref/preview`, `POST /agents/:ref/development/:recordId/comments` | projects:write |
-| | `POST /agents` (New Agent), `POST /agents/:ref/apply`, `POST /agents/:ref/skills/install` | agents:admin |
+| | `POST /agents` (New Agent), `POST /agents/:ref/apply`, `POST /agents/:ref/skills/install`, `POST /agents/:ref/cognition/runs` (and `…/cancel`), `PUT …/cognition/mode`, `POST …/cognition/rollback`, `POST …/cognition/reviews/:reviewId`, `POST …/cognition/challenges` (and `…/:taskId/score`) | agents:admin |
 | Room | `GET /projects/:id/layout`, `GET /projects/:id/conversations`, `GET /conversations/:id/messages?after=&limit=` | projects:read |
 | | `PUT /projects/:id/layout`, `POST /projects/:id/conversations`, `POST /conversations/:id/stop`, `POST /conversations/:id/messages`, `POST /messages/:id/answer`, `POST /messages/:id/follow-up` | projects:write |
 | Decisions | `GET /projects/:id/decisions` | projects:read |
@@ -417,6 +417,32 @@ Agent Studio (`:ref` is `<nodeId>~<profile>`):
   development records (`author`, `epistemic` such as `agent_reported`, sources) with Studio comments.
   A runtime that does not publish them answers `supported: false` with the reason. A comment with
   `relay_to_agent` is also recorded in the agent's history as an operator note.
+- **Cognitive Lab** (Lucent). `GET /agents/:ref/cognition` says whether the profile advertises
+  Lucent. Studies run as ordinary Ardent tasks through Magnus: `POST …/cognition/runs` with `study`
+  `evidence-selection/1` or `/2` (Lucent's current suite), `evidence-selection/calibrate` (the
+  calibration run) or `future-effective/1`; `GET …/runs/:runId` reads their `lucent_*` events.
+  Everything else uses Lucent's operator routes, which Magnus relays from node agent Studio level 7:
+  `GET …/cognition/lab` (Lucent's status; when the relay is missing it answers `operator.available:
+  false` with `MAGNUS_UPGRADE_REQUIRED`, `AGENT_UPGRADE_REQUIRED` or `UNSUPPORTED_CAPABILITY`
+  instead of failing), `GET …/beliefs?status=&scope=&limit=` (each lineage's head),
+  `GET …/beliefs/:revision` (the lineage), `GET …/strategies` (with safety-screen verdicts) and
+  `GET …/reviews?status=`. The changes run as the acting person, whom Magnus requires to be a linked
+  Magnus ADMIN: `PUT …/mode`, `POST …/rollback {revision}` and `POST …/reviews/:reviewId
+  {decision, note}`. Approving a review only lets that strategy revision enter experiments;
+  promotion still needs a study. Lucent's own refusals (a decided review, a stale revision, a
+  policy that is no longer active) answer 409 `LUCENT_CONFLICT` with Lucent's message; the other
+  routes answer 409 `MAGNUS_UPGRADE_REQUIRED` or `AGENT_UPGRADE_REQUIRED` without the relay. The
+  audit keeps the mode, revisions and decisions, never a review note.
+- **Challenge a belief** (`POST /agents/:ref/cognition/challenges {revision, prompt?, request_id}`).
+  The revision must be its lineage's head (409 `LUCENT_CONFLICT`). Without `prompt`, Studio
+  submits Lucent's fixed future-effective packet, but only when Lucent will supply this belief to
+  it and score the answer (automatic-within-policy mode, `source-packets` scope, the management
+  caller's newest unrefuted belief); otherwise 409 `CHALLENGE_PACKET_UNAVAILABLE` says why.
+  `POST …/challenges/:taskId/score {revision}` returns Lucent's evidence once the task completed
+  (409 `CHALLENGE_NOT_SCORED` until then, or when Lucent did not score it). With `prompt`, the
+  operator's task runs as an ordinary task that quotes the belief; Lucent does not score it
+  (`scored: false`), and Studio records an `operator_challenge` development note linking the task
+  and the belief (`linked`, `link_error`).
 - **New Agent** (`POST /agents`) asks Magnus to deploy a new Ardent profile as the acting person
   (Magnus requires a Magnus ADMIN: `403 ACTING_ADMIN_REQUIRED`), always with HiveMem. An agent
   template version fills the soul, identity, local skills and Studio portrait. An `emberpath_alias`

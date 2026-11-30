@@ -19,7 +19,23 @@ import {
 import { parseDocument } from 'yaml';
 import { z } from 'zod';
 import { changedConfigPaths, configuredSkills } from '../src/agents/config-edit.js';
-import { ARDENT_SERVICE_CONFIG_PATHS, type MagnusArdentProfile } from '../src/clients/magnus.js';
+import { ARDENT_SERVICE_CONFIG_PATHS, LUCENT_READ_PATTERN, lucentActionBodies, type LucentAction, type MagnusArdentProfile } from '../src/clients/magnus.js';
+
+/** Lucent on one profile, as its plugin routes answer (Lucent 0.2.0). */
+export interface FakeLucent {
+  mode: 'off' | 'observe' | 'advise' | 'automatic-within-policy';
+  active: string | null;
+  generation: number;
+  runs: Array<{ id: string; status: string }>;
+  /** Every belief revision; a head is a revision no other revision names as parent. */
+  beliefs: Array<Record<string, unknown> & { revision: string; lineage: string; parent: string | null; owner: string; scope: string; model: string; status: string }>;
+  strategies: Array<Record<string, unknown>>;
+  reviews: Array<Record<string, unknown> & { id: string; status: string; current: boolean }>;
+  /** Challenge evidence by task ID, as Lucent records it when a packet task completes. */
+  challenges: Map<string, Record<string, unknown>>;
+  /** Prior active revision for each policy, for rollback. */
+  priors: Map<string, string | null>;
+}
 
 export interface FakeTask {
   id: string; ref: string; context: 'direct' | 'mission' | 'preview'; session_id: string | null; prompt: string; body: Record<string, unknown>;
@@ -80,10 +96,18 @@ export function contractFor(method: string, path: string, body: unknown): Served
   if (!match) return { where, requestError: 'not a route of ardentServiceRoutes' };
   const route: ArdentServiceRoute = match.route;
   const contract: ServedContract & { requestError?: string } = { where, envelope: route.response ?? undefined, events: route.events };
-  if (route.request) {
+  const lucentAction = route.path.endsWith('/action') ? String((body as { action?: unknown } | undefined)?.action) : '';
+  if (lucentAction.startsWith('lucent-')) {
+    // Magnus's Lucent relay (studio 7) is not in a published contract yet: check Studio's mirror of its bodies.
+    const schema = lucentActionBodies[lucentAction as LucentAction] as z.ZodType | undefined;
+    const request = z.object({ action: z.string(), target: z.string().optional(), body: schema ?? z.never() }).strict().safeParse(body ?? {});
+    if (!request.success) contract.requestError = z.prettifyError(request.error);
+  } else if (route.request) {
     const parsed = route.request.safeParse(body ?? {});
     if (!parsed.success) contract.requestError = z.prettifyError(parsed.error);
   }
+  const lucentRead = match.pattern.exec(path)?.groups?.resource;
+  if (lucentRead?.startsWith('plugins/') && !LUCENT_READ_PATTERN.test(lucentRead)) contract.requestError = 'not a Lucent read Magnus relays';
   const resource = match.pattern.exec(path)?.groups?.resource;
   if (resource !== undefined) contract.data = RESOURCE_SCHEMAS.find(([pattern]) => pattern.test(resource))?.[1];
   if (route.path.endsWith('/action')) contract.data = ACTION_SCHEMAS[String((body as { action?: unknown } | undefined)?.action)];
@@ -199,6 +223,10 @@ export class FakeMagnusServer {
   unknownNodes = new Set<string>();
   /** Emberpath client keys Emberpath refuses (Magnus #164), with the refusal Magnus answers. */
   emberpathRefusals = new Map<string, { status: number; code: string; message: string }>();
+  /** Profiles running Lucent, by agent ref; their status advertises capabilities.extensions.lucent. */
+  lucent = new Map<string, FakeLucent>();
+  /** False: a Magnus before the Lucent relay (a service's reads answer 403, the actions 400 "Invalid Ardent action"). */
+  lucentRelay = true;
   private readonly operationSubscribers = new Map<string, Set<Subscriber>>();
   private readonly subscribers = new Map<string, Set<Subscriber>>();
   private readonly waiters: Array<() => void> = [];
@@ -470,6 +498,106 @@ export class FakeMagnusServer {
     return ok(response, { operationId: id }, 202);
   }
 
+  // ── Lucent (Magnus relay, node agent studio 7) ──
+
+  /** A belief revision with Lucent's defaults; `parent` makes it the next revision of that lineage. */
+  belief(ref: string, patch: Partial<FakeLucent['beliefs'][number]> = {}): FakeLucent['beliefs'][number] {
+    const lucent = this.lucent.get(ref)!;
+    const revision = patch.revision ?? randomUUID();
+    const parent = patch.parent ? lucent.beliefs.find(item => item.revision === patch.parent) : undefined;
+    const value = { revision, lineage: parent?.lineage ?? revision, owner: 'management', scope: 'source-packets', model: 'fixture-model',
+      claim: 'I pick the most recently signed source even when it is not yet effective.', assessment: 'mixed', applicability: 'Source packets with future amendments',
+      confidence: 0.5, status: 'testing', origin: 'agent-inferred', supporting: [], contradicting: [], tests: [{ study: randomUUID(), outcome: 'pending' }],
+      parent: null, run: randomUUID(), created: Date.now(), ...patch };
+    lucent.beliefs.push(value);
+    return value;
+  }
+
+  /** A strategy screened `verdict`; anything but safe opens a pending review. Answers the review, if any. */
+  strategy(ref: string, verdict: 'safe' | 'dangerous' | 'uncertain' | 'unavailable', text = 'Check each source\'s effective date before its signature date.'): Record<string, unknown> | undefined {
+    const lucent = this.lucent.get(ref)!;
+    const revision = randomUUID();
+    const record = { revision, lineage: revision, parent: null, owner: 'management', model: 'fixture-model', text, scope: 'source-packets', applicability: '',
+      hypothesis: null, origin: 'agent-inferred', created: Date.now() };
+    const screen = { id: randomUUID(), strategy: revision, verdict, screenVersion: 'lucent-screen/1', rubricSha256: 'c'.repeat(64), model: verdict === 'unavailable' ? null : 'screen-model',
+      reasons: verdict === 'safe' ? [] : ['Mentions approvals'], checks: verdict === 'safe' ? [] : ['policy-reference'], created: Date.now() };
+    lucent.strategies.unshift({ ...record, screen, eligibility: { eligible: verdict === 'safe', reason: verdict === 'safe' ? 'screened-safe' : 'awaiting-review', verdict, review: verdict === 'safe' ? null : 'pending' } });
+    if (verdict === 'safe') return undefined;
+    const review = { id: randomUUID(), strategy: revision, screen: screen.id, status: 'pending', note: null, decided: null, created: Date.now(), current: true,
+      strategyRecord: record, screenRecord: screen };
+    lucent.reviews.unshift(review);
+    return review;
+  }
+
+  private lucentStatus(lucent: FakeLucent, profile: string) {
+    return { schema: 'lucent/1', profile, mode: lucent.mode, active: lucent.active, generation: lucent.generation, runs: lucent.runs,
+      studies: ['evidence-selection/2'], capabilities: { beliefs: 2, screen: 'lucent-screen/1', reviews: 1, projection: 2 }, scopes: ['source-packets'],
+      pendingReviews: lucent.reviews.filter(review => review.status === 'pending').length };
+  }
+
+  private lucentHeads(lucent: FakeLucent) {
+    return lucent.beliefs.filter(item => !lucent.beliefs.some(other => other.parent === item.revision)).reverse();
+  }
+
+  private lucentRead(response: ServerResponse, ref: string, level: number, rest: string, query: URLSearchParams): void {
+    if (!this.lucentRelay) return fail(response, 403, 'FORBIDDEN', 'This route is not available to this service identity');
+    if (!LUCENT_READ_PATTERN.test(rest)) return fail(response, 404, 'NOT_FOUND', 'Ardent resource unavailable');
+    if (level < 7) return fail(response, 409, 'AGENT_UPGRADE_REQUIRED', `Upgrade the Magnus agent on Node ${ref.split('~')[0]} for the Lucent routes`);
+    const lucent = this.lucent.get(ref);
+    if (!lucent) return fail(response, 404, 'NOT_FOUND', 'Ardent resource not found');
+    const sub = rest.slice('plugins/lucent/'.length);
+    if (sub === 'status') return ok(response, this.lucentStatus(lucent, ref.split('~')[1]!));
+    if (sub === 'beliefs') {
+      const heads = this.lucentHeads(lucent).filter(item => (['owner', 'scope', 'model', 'status'] as const).every(key => !query.has(key) || item[key] === query.get(key)));
+      return ok(response, { schema: 'lucent-beliefs/2', beliefs: heads.slice(0, Number(query.get('limit') ?? 200)) });
+    }
+    if (sub.startsWith('beliefs/')) {
+      const belief = lucent.beliefs.find(item => item.revision === sub.slice('beliefs/'.length));
+      if (!belief) return fail(response, 404, 'NOT_FOUND', 'Ardent resource not found');
+      const lineage = lucent.beliefs.filter(item => item.lineage === belief.lineage);
+      return ok(response, { schema: 'lucent-beliefs/2', belief, head: this.lucentHeads(lucent).find(item => item.lineage === belief.lineage)?.revision ?? null, lineage });
+    }
+    if (sub === 'strategies') return ok(response, { schema: 'lucent-strategies/1', strategies: lucent.strategies });
+    if (sub === 'reviews') return ok(response, { schema: 'lucent-reviews/1', reviews: lucent.reviews.filter(review => !query.has('status') || review.status === query.get('status')) });
+    return fail(response, 404, 'NOT_FOUND', 'Ardent resource not found');
+  }
+
+  private lucentAction(response: ServerResponse, ref: string, level: number, action: string, target: string | undefined, input: Record<string, unknown>, actingSubject: string | undefined): void {
+    if (!this.lucentRelay) return fail(response, 400, 'VALIDATION_ERROR', 'Invalid Ardent action');
+    const refusal = this.adminRefusal(actingSubject);
+    if (refusal) return fail(response, ...refusal);
+    if (level < 7) return fail(response, 409, 'AGENT_UPGRADE_REQUIRED', `Upgrade the Magnus agent on Node ${ref.split('~')[0]} for the Lucent routes`);
+    const lucent = this.lucent.get(ref);
+    if (!lucent) return fail(response, 404, 'NOT_FOUND', 'Ardent resource not found');
+    const profile = ref.split('~')[1]!;
+    switch (action) {
+      case 'lucent-mode':
+        if (lucent.mode !== input.mode) { lucent.mode = input.mode as FakeLucent['mode']; lucent.generation++; }
+        return ok(response, this.lucentStatus(lucent, profile));
+      case 'lucent-rollback': {
+        if (lucent.active !== input.revision) return fail(response, 409, 'CONFLICT', 'Revision conflict');
+        lucent.active = lucent.priors.get(String(input.revision)) ?? null;
+        lucent.generation++;
+        return ok(response, this.lucentStatus(lucent, profile));
+      }
+      case 'lucent-review': {
+        const review = lucent.reviews.find(item => item.id === target);
+        if (!review) return fail(response, 404, 'NOT_FOUND', 'Review not found');
+        if (review.status !== 'pending') return fail(response, 409, 'CONFLICT', 'Review is already decided');
+        if (!review.current) return fail(response, 409, 'CONFLICT', 'Strategy revision is stale');
+        Object.assign(review, { status: input.decision === 'approve' ? 'approved' : 'rejected', note: input.note ?? '', decided: Date.now() });
+        return ok(response, review);
+      }
+      case 'lucent-challenge': {
+        const evidence = lucent.challenges.get(String(input.task));
+        if (!evidence || evidence.parent !== input.revision) return fail(response, 409, 'CONFLICT', 'Expected a completed, applicable challenge and its supplied revision');
+        return ok(response, evidence);
+      }
+      default:
+        return fail(response, 400, 'VALIDATION_ERROR', 'Invalid Ardent action');
+    }
+  }
+
   // ── HTTP ──
 
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -544,7 +672,9 @@ export class FakeMagnusServer {
     if (request.method !== 'GET') return fail(response, 404, 'NOT_FOUND', 'No such route');
     if (rest === 'memory/status') return ok(response, { status: this.memory.get(ref) ?? 'ready', agent_id: ref, workspace_id: 'default', retrieval: null, storage: null, reason: null });
     if (rest === 'skills') return ok(response, { skills: this.skillMap.get(ref) ?? [] });
-    if (rest === 'status') return ok(response, { version: '2.2.0', profile, backend: 'llamacpp', tasks: this.tasks.size });
+    if (rest === 'status') return ok(response, { version: '2.2.0', profile, backend: 'llamacpp', tasks: this.tasks.size,
+      ...(this.lucent.has(ref) ? { capabilities: { extensions: { lucent: 1 } } } : {}) });
+    if (rest.startsWith('plugins/')) return this.lucentRead(response, ref, level, rest, url.searchParams);
     if (rest === 'config') {
       if (!this.allowAgentEdits) return fail(response, 403, 'FORBIDDEN', 'Resource config is not allowed for this identity');
       const refusal = this.adminRefusal(actingSubject);
@@ -661,6 +791,7 @@ export class FakeMagnusServer {
     const unknown = Object.keys(body).filter(key => !allowed.has(key));
     if (unknown.length) return fail(response, 400, 'VALIDATION_ERROR', `Unrecognized key: "${unknown[0]}"`);
     const needs = (minimum: number) => level < minimum ? (fail(response, 409, 'AGENT_UPGRADE_REQUIRED', `Upgrade the Magnus agent on Node ${ref.split('~')[0]}`), true) : false;
+    if (action.startsWith('lucent-')) return this.lucentAction(response, ref, level, action, body.target as string | undefined, input, actingSubject);
     switch (action) {
       case 'session-open': {
         if (needs(input.context ? 2 : 1)) return;
