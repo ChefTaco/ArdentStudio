@@ -30,6 +30,19 @@ describe('matched workflow evaluations', () => {
     expect(results.conclusion).toBe('inconclusive');
     expect(grades({ ...sample, checks: [{ kind: 'human', label: 'Readable', criterion: 'Actionable' }] },'answer')[0]?.passed).toBeNull();
   });
+  it('resolves a human criterion only for its graded answer and keeps the severity attached', () => {
+    const definition: Definition = { ...def, protocol:'hive-evaluation/3', cases:[{ ...sample, checks:[{
+      kind:'human',label:'Actionable',criterion:'Operator can execute the prerequisite',severity:'major'
+    }] }] };
+    const rows=turns();
+    for(const row of rows) row.result={ state:'completed',answer:'Returned brief',finished_ms:1100,runtime_ms:100,queue_ms:1,attempts:1,model_requests:[],
+      issue:null,input_tokens:10,output_tokens:4,provider_retries:0 };
+    const blind=report(definition,rows,[{seq:1,check_index:0,passed:0},{seq:4,check_index:0,passed:1}]);
+    expect(blind.pairs[0]!.baseline.checks).toEqual([{label:'Actionable',passed:false,severity:'major'}]);
+    expect(blind.pairs[0]!.delta.defects).toBe(-1);
+    expect(blind.pairs[1]!.delta.defects).toBeNull();
+  });
+
   it('does not award inherited JSON properties or score malformed output', () => {
     expect(grades(sample, 'broken')).toEqual([{ label: 'Required command', passed: null }, { label: 'Bare JSON object', passed: false }]);
     expect(grades(sample, '```json\n{"preflight":"hidden-gold-command"}\n```')).toEqual([{ label: 'Required command', passed: true }, { label: 'Bare JSON object', passed: false }]);

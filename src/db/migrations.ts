@@ -795,4 +795,13 @@ CREATE TABLE experiment_turns (
     CREATE TRIGGER reviewed_portable_definitions_immutable BEFORE UPDATE ON reviewed_portable_definitions
       BEGIN SELECT RAISE(ABORT, 'reviewed definition is immutable'); END;`,
   },
+  {
+    id: 17, name: 'blinded_evaluation_grading',
+    sql: `CREATE TABLE experiment_grades (
+      id TEXT PRIMARY KEY, experiment_id TEXT NOT NULL, seq INTEGER NOT NULL, check_index INTEGER NOT NULL,
+      passed INTEGER CHECK (passed IN (0,1)), graded_by TEXT, graded_at TEXT,
+      UNIQUE(experiment_id,seq,check_index),
+      FOREIGN KEY(experiment_id,seq) REFERENCES experiment_turns(experiment_id,seq) ON DELETE CASCADE
+    );`,
+  },
 ];

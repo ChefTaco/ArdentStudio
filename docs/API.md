@@ -704,3 +704,7 @@ For a core llama.cpp persona, start a local Ardent profile with bounded evaluati
 Import the candidate with `retain_portable_definition: true` to retain its exact Git digest and original skill and extension pins. The editable template is a projection of that artifact. A new hand-edited template version builds its own definition.
 
 In Studio, review the target profile and bindings. Clients can include `profile` and optional `api_port` on deploy-check, then send its `review_sha256` on deploy. A changed target requires a fresh review. To associate scored project evidence, send the project ID and revision experiment ID with the reviewed request and leave the canary unassigned. Magnus checks its grants and preflight at install. Keep the existing profile assigned until the canary passes its smoke task.
+
+### Human evaluation criteria
+
+For a case with a human rubric, retrieve the experiment’s `blind-grades` collection. Each opaque item contains the prompt, answer and criterion. Record a pass or fail once against its grade ID. The project report shows pending judgments as unknown. Independent grading uses the blind view before examining the experiment’s arm labels. Model timings cover execution. Human scoring happens afterward. Optional severities on case checks are minor, major and critical. Checks without a declared severity are unclassified.

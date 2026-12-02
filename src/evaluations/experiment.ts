@@ -9,13 +9,13 @@ const revision = z.object({
   soul: z.string(), identity: z.string(), omitted: z.array(z.object({ kind: z.string(), name: z.string(), reason: z.string() }))
 });
 export const Definition = z.object({
-  protocol: z.enum(['hive-evaluation/2']).optional(), request: experimentRequestSchema, baseline: revision, candidate: revision, cases: z.array(evaluationCaseSchema)
+  protocol: z.enum(['hive-evaluation/2','hive-evaluation/3']).optional(), request: experimentRequestSchema, baseline: revision, candidate: revision, cases: z.array(evaluationCaseSchema)
 });
 export type Definition = z.infer<typeof Definition>;
 export const TurnResult = z.object({
   state: z.string(), answer: z.string().nullable(), input_tokens: z.number().nullable(), output_tokens: z.number().nullable(),
   queue_ms: z.number().nullable(), runtime_ms: z.number().nullable(), finished_ms: z.number(), attempts: z.number().nullable(),
-  model_requests: z.array(z.string()), issue: z.string().nullable()
+  provider_retries: z.number().nullable().optional(), model_requests: z.array(z.string()), issue: z.string().nullable()
 });
 export const Turn = z.object({
   seq: z.number(), case_sha256: z.string(), pair: z.number(), arm: z.enum(['baseline', 'candidate']),
@@ -85,7 +85,14 @@ export function grades(item: Definition['cases'][number], answer: string | null,
 const sumKnown = (items: (number | null | undefined)[]) => items.every((n): n is number => typeof n === 'number') ? items.reduce((a, b) => a + b, 0) : null;
 const diff = (a: number | null, b: number | null) => a === null || b === null ? null : b - a;
 
-export function report(def: Definition, turns: Turn[]) {
+export type HumanScore = { seq:number; check_index:number; passed:number };
+export function report(def: Definition, turns: Turn[], adjudicated: HumanScore[] = []) {
+  const reviewed = (item: Definition['cases'][number], t: Turn) => grades(item,t.result!.answer,!def.protocol).map((check,index) => {
+    const rule = item.checks[index];
+    const score = rule?.kind === 'human' ? adjudicated.find(a=>a.seq===t.seq && a.check_index===index) : undefined;
+    return { ...check, ...(score ? { passed: Boolean(score.passed) } : {}),
+      ...(def.protocol === 'hive-evaluation/3' ? {severity: rule ? rule.severity ?? 'unclassified' : 'minor'} : {}) };
+  });
   const pairs = [...new Set(turns.map(t => t.pair))].map(pair => {
     const rows = turns.filter(t => t.pair === pair);
     const item = def.cases.find(c => c.sha256 === rows[0]!.case_sha256)!;
@@ -94,10 +101,13 @@ export function report(def: Definition, turns: Turn[]) {
       const first = steps[0]!;
       const final = steps.at(-1)!;
       const complete = steps.every(t => t.result?.state === 'completed');
-      const checks = complete ? grades(item, final.result!.answer, !def.protocol) : [];
+      const checks = complete ? reviewed(item, final) : [];
       const defects = complete && checks.every(c => c.passed !== null) ? checks.filter(c => !c.passed).length : null;
-      const initial = first.result?.state === 'completed' ? grades(item, first.result.answer, !def.protocol) : [];
+      const initial = first.result?.state === 'completed' ? reviewed(item, first) : [];
       return { complete, checks, defects,
+        ...(def.protocol === 'hive-evaluation/3' ? { provider_retries:sumKnown(steps.map(s=>s.result?.provider_retries)),
+          metering: steps.some(s=>!s.result || s.result.input_tokens===null || s.result.output_tokens===null) ? 'incomplete' : 'reported',
+          human_grades:adjudicated.filter(a=>a.seq===final.seq).length } : {}),
         corrected: checks.flatMap((c, i) => initial[i]?.passed === false && c.passed === true ? [c.label] : []),
         introduced: checks.flatMap((c, i) => initial[i]?.passed === true && c.passed === false ? [c.label] : []),
         elapsed_ms: first.started_ms !== null && final.result ? final.result.finished_ms - first.started_ms : null,

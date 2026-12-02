@@ -3,7 +3,7 @@ import { canonicalJson } from '@hivemagnus/magnus-contracts/agent-definition';
 import { z } from 'zod';
 import { evaluationCaseInputSchema, evaluationCaseSchema } from '../../shared/browser.js';
 import { actorOf, requireActive, requireProject, type AppDeps } from '../deps.js';
-import { notFound } from '../errors.js';
+import { ApiError, notFound } from '../errors.js';
 import type { createRouter } from '../routing.js';
 
 function caseView(row: unknown) {
@@ -22,6 +22,9 @@ export function evaluationRoutes(register: ReturnType<typeof createRouter>, { st
   register('POST', '/projects/{projectId}/evaluation-cases', (_c, { params, body, principal, idempotencyKey }) => {
     const project = requireActive(requireProject(store, params.projectId));
     const input = evaluationCaseInputSchema.parse(body);
+    const labels = input.checks.map(c=>c.label.trim().toLowerCase());
+    if (new Set(labels).size !== labels.length || (input.checks.some(c=>c.kind==='json_field') && labels.includes('bare json object')))
+      throw new ApiError(422,'DUPLICATE_CHECK','Use a distinct name for every criterion. Bare JSON object is the built-in formatting check.');
     const task = store.tasks.get(input.source_task_id);
     if (task?.project_id !== project.id) throw notFound('Project task');
     if (input.source_revision_id) {

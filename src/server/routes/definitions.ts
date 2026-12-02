@@ -107,7 +107,9 @@ export function definitionRoutes(register: ReturnType<typeof createRouter>, deps
       if (!row) throw notFound('Project experiment');
       const frozen = Definition.parse(JSON.parse(z.object({ definition: z.string() }).parse(row).definition));
       const turns = z.array(Turn).parse(store.db.prepare('SELECT * FROM experiment_turns WHERE experiment_id=? ORDER BY seq').all(input.experiment_id));
-      const scored = report(frozen, turns);
+      const human = z.array(z.object({seq:z.number(),check_index:z.number(),passed:z.number()})).parse(store.db.prepare(
+        'SELECT seq,check_index,passed FROM experiment_grades WHERE experiment_id=? AND passed IS NOT NULL').all(input.experiment_id));
+      const scored = report(frozen, turns, human);
       if (frozen.request.purpose !== 'compare_revisions' || frozen.candidate.definition_sha256 !== definition.sha256 ||
         !turns.length || turns.some(t => !t.result) || scored.coverage.fully_scored !== scored.coverage.planned) {
         throw new ApiError(409, 'CANDIDATE_EVIDENCE_MISMATCH', 'Choose a fully scored revision comparison for this exact definition.');

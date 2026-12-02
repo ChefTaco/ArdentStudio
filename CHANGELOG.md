@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
-- Add database migrations 13–16 for variations, evaluation cases, experiments and retained Git definitions. Back up the Studio data directory and allow the suite migration before upgrading. Restore the pre-upgrade backup to return to the earlier schema.
+- Add database migrations 13–17 for variations, evaluation cases, experiments, retained Git definitions and blinded human grades. Back up the Studio data directory and allow the suite migration before upgrading. Restore the pre-upgrade backup to return to the earlier schema.
 - Add offline definition verification, resealing and a local core-persona smoke command. Imports can retain the exact Git artifact for subsequent comparison and canary deployment.
 
 - Bind a reviewed canary target to the candidate digest and optionally attach a completed project revision comparison to the installation audit.

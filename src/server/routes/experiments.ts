@@ -4,13 +4,13 @@ import { ardentPreviewSubmitSchema } from '@hivemagnus/magnus-contracts/ardent-s
 import { MagnusError } from '../../clients/magnus.js';
 import { Definition, Turn, TurnResult, digest, promptFor, report, revisionFor, schedule } from '../../evaluations/experiment.js';
 import { effectiveTemplateDefinition } from '../../templates/definition.js';
-import { evaluationCaseInputSchema, experimentRequestSchema } from '../../shared/browser.js';
+import { blindGradeRequestSchema, evaluationCaseInputSchema, experimentRequestSchema } from '../../shared/browser.js';
 import { actorOf, requireActive, requireProject, type AppDeps } from '../deps.js';
 import { ApiError, notFound } from '../errors.js';
 import type { createRouter } from '../routing.js';
 
 const stored = z.object({ id: z.string(), project_id: z.string(), created_by: z.string(), definition: z.string(), sha256: z.string() });
-const attempts = z.object({ model_attempts: z.array(z.object({ request_id: z.string().nullable(), started_ms: z.number(),
+const attempts = z.object({ model_attempts: z.array(z.object({ request_id: z.string().nullable(), retries:z.number().int().nonnegative().optional(), started_ms: z.number(),
   usage: z.object({ promptTokens: z.number().int().nonnegative(), completionTokens: z.number().int().nonnegative() }).nullish().catch(null) })) });
 type Request = z.infer<typeof experimentRequestSchema>;
 
@@ -21,11 +21,13 @@ export function experimentRoutes(register: ReturnType<typeof createRouter>, { st
     const experiment = stored.parse(row);
     const definition = Definition.parse(JSON.parse(experiment.definition));
     const turns = z.array(Turn).parse(store.db.prepare('SELECT * FROM experiment_turns WHERE experiment_id=? ORDER BY seq').all(id));
-    return { experiment, definition, turns };
+    const human = z.array(z.object({ seq:z.number(), check_index:z.number(), passed:z.number() })).parse(store.db.prepare(
+      'SELECT seq,check_index,passed FROM experiment_grades WHERE experiment_id=? AND passed IS NOT NULL').all(id));
+    return { experiment, definition, turns, human };
   };
-  const snapshot = ({ experiment, definition, turns }: ReturnType<typeof load>) => ({
+  const snapshot = ({ experiment, definition, turns, human }: ReturnType<typeof load>) => ({
     id: experiment.id, sha256: experiment.sha256, state: turns.every(t => t.result) ? 'finished' : turns.some(t => t.started_ms !== null) ? 'running' : 'ready',
-    report: report(definition, turns)
+    report: report(definition, turns, human)
   });
 
   async function freeze(projectId: string, spec: Request['baseline']) {
@@ -49,12 +51,18 @@ export function experimentRoutes(register: ReturnType<typeof createRouter>, { st
       return { ...evaluationCaseInputSchema.parse(JSON.parse(saved.payload)), created_at: saved.created_at, sha256 };
     });
     const [baseline, candidate] = await Promise.all([freeze(project.id, request.baseline), freeze(project.id, request.candidate)]);
-    const definition = Definition.parse({ protocol: 'hive-evaluation/2', request, baseline, candidate, cases });
+    const definition = Definition.parse({ protocol: 'hive-evaluation/3', request, baseline, candidate, cases });
     const id = randomUUID();
     store.tx(() => {
       store.db.prepare('INSERT INTO project_experiments VALUES (?,?,?,?,?,?)').run(id, project.id, digest(definition), JSON.stringify(definition), actor.userId, store.clock.now().toISOString());
       const add = store.db.prepare('INSERT INTO experiment_turns (experiment_id, seq,case_sha256,pair,arm,role) VALUES (?,?,?,?,?,?)');
-      for (const t of schedule(definition)) add.run(id,t.seq,t.case_sha256,t.pair,t.arm,t.role);
+      const addGrade = store.db.prepare('INSERT INTO experiment_grades(id,experiment_id,seq,check_index) VALUES (?,?,?,?)');
+      for (const t of schedule(definition)) {
+        add.run(id,t.seq,t.case_sha256,t.pair,t.arm,t.role);
+        if (t.role !== 'review') definition.cases.find(c=>c.sha256===t.case_sha256)!.checks.forEach((check,index)=>{
+          if (check.kind === 'human') addGrade.run(randomUUID(),id,t.seq,index);
+        });
+      }
       store.record(actor, 'experiment.create', { type: 'project', id: project.id }, { experiment_id: id }, idempotencyKey);
     });
     return { status: 201, body: snapshot(load(project.id, id)) };
@@ -66,6 +74,35 @@ export function experimentRoutes(register: ReturnType<typeof createRouter>, { st
       WHEN EXISTS (SELECT 1 FROM experiment_turns t WHERE t.experiment_id=e.id AND t.started_ms IS NOT NULL) THEN 'running' ELSE 'ready' END AS state
       FROM project_experiments e WHERE e.project_id=? ORDER BY e.created_at DESC,e.id DESC LIMIT 100`).all(project.id);
     return { body: { experiments } };
+  });
+  register('GET','/projects/{projectId}/experiments/{experimentId}/blind-grades',(_c,{params}) => {
+    const { definition,turns,experiment } = load(requireProject(store,params.projectId).id,params.experimentId!);
+    const rows = z.array(z.object({id:z.uuid(),seq:z.number(),check_index:z.number()})).parse(store.db.prepare(
+      'SELECT id,seq,check_index FROM experiment_grades WHERE experiment_id=? AND passed IS NULL ORDER BY id').all(experiment.id));
+    const pending = rows.flatMap(row=>{
+      const turn = turns.find(t=>t.seq===row.seq)!;
+      const item = definition.cases.find(c=>c.sha256===turn.case_sha256)!;
+      const check = item.checks[row.check_index];
+      return turn.result?.state==='completed' && turn.result.answer && check?.kind==='human'
+        ? [{id:row.id,prompt:item.input,answer:turn.result.answer,label:check.label,criterion:check.criterion}] : [];
+    });
+    return {body:{pending}};
+  });
+  register('POST','/projects/{projectId}/experiments/{experimentId}/blind-grades/{gradeId}',(_c,{params,principal,body,idempotencyKey}) => {
+    const project = requireActive(requireProject(store,params.projectId));
+    const {experiment,turns} = load(project.id,params.experimentId!);
+    const row = store.db.prepare('SELECT seq,passed FROM experiment_grades WHERE id=? AND experiment_id=?').get(params.gradeId!,experiment.id);
+    if (!row) throw notFound('Evaluation criterion');
+    const {seq,passed} = z.object({seq:z.number(),passed:z.number().nullable()}).parse(row);
+    const value = Number(blindGradeRequestSchema.parse(body).passed);
+    if (!turns.some(t=>t.seq===seq && t.result?.state==='completed')) throw new ApiError(409,'ANSWER_PENDING','Wait for a completed answer');
+    if (passed!==null && passed!==value) throw new ApiError(409,'GRADE_ALREADY_RECORDED','A decision already exists for this criterion');
+    const actor=actorOf(principal);
+    store.tx(()=>{
+      const saved=store.db.prepare('UPDATE experiment_grades SET passed=?,graded_by=?,graded_at=? WHERE id=? AND passed IS NULL').run(value,actor.userId,store.clock.now().toISOString(),params.gradeId!);
+      if(saved.changes) store.record(actor,'experiment.grade',{type:'project',id:project.id},{experiment_id:experiment.id,grade_id:params.gradeId},idempotencyKey);
+    });
+    return {body:{ok:true}};
   });
   register('GET', '/projects/{projectId}/experiments/{experimentId}', (_c, { params }) => ({
     body: snapshot(load(requireProject(store, params.projectId).id, params.experimentId ?? ''))
@@ -92,11 +129,12 @@ export function experimentRoutes(register: ReturnType<typeof createRouter>, { st
       if (task.state !== 'running' && task.state !== 'queued') {
         const history = attempts.safeParse(await magnus.taskLineage(profile.agent_ref, task.id, context));
         const models = history.data?.model_attempts ?? [];
-        const metered = models.length > 0 && models.every(m => m.usage);
+        const retries = models.length && models.every(m=>m.retries!==undefined) ? models.reduce((a,m)=>a+m.retries!,0) : null;
+        const metered = models.length > 0 && models.every(m => m.usage) && !(retries && retries > 0);
         const queued = models[0] ? Math.max(0,models[0].started_ms-task.created_ms) : null;
         finish({ state: task.state, answer: task.result, input_tokens: metered ? models.reduce((s,m) => s + m.usage!.promptTokens,0) : null,
           output_tokens: metered ? models.reduce((s,m) => s + m.usage!.completionTokens,0) : null,
-          queue_ms: queued, runtime_ms: Math.max(0,task.updated_ms-task.created_ms), finished_ms: clock(), attempts: models.length,
+          queue_ms: queued, runtime_ms: Math.max(0,task.updated_ms-task.created_ms), finished_ms: clock(), attempts: history.success ? models.length : null, provider_retries:retries,
           model_requests: models.flatMap(m => m.request_id ? [m.request_id] : []), issue: task.error });
       }
       return { body: snapshot(read()) };
