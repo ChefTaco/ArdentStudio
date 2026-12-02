@@ -17,8 +17,6 @@ All notable changes to this project are documented here. The format follows
 
 - Store comparison forks on their originating project task and relay their read-only results through Magnus.
 
-## Unreleased
-
 ## [0.11.1] - 2026-12-02
 
 ### Security
