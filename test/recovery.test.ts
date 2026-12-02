@@ -1,3 +1,4 @@
+import { ardentPreviewSubmitSchema } from '@hivemagnus/magnus-contracts/ardent-service';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createProject, createTestContext, json, publishTeam, waitFor, type TestContext } from './helpers.js';
 
@@ -25,6 +26,87 @@ const task = (id: string) => ctx.store.tasks.get(id)!;
 const events = (projectId: string, type: string) => ctx.store.events.after(projectId, 0).filter(event => event.type === type).map(event => event.payload);
 const replies = (taskId: string) => ctx.store.room.messages(ctx.store.tasks.get(taskId)!.conversation_id!).filter(message => message.links.task_id === taskId && message.kind !== 'system');
 const result = (summary: string) => JSON.stringify({ outcome: 'completed', summary });
+
+describe('evaluation execution evidence', () => {
+  it.each([true, false])('keeps a completed answer without a verified persona inconclusive (lineage supported: %s)', async supported => {
+    const { project, team } = await room();
+    if (supported) ctx.magnus.enableRuntime('node1~lead');
+    const source = await turn(team.id);
+    const collection = '/projects/' + project.id;
+    const item = await json(await ctx.call('POST',collection+'/evaluation-cases',{body:{
+      title:'Receipt check',input:'Give the synthetic result.',source_task_id:source.taskId,
+      checks:[{kind:'contains',label:'Result',expected:'correct'}]
+    }}));
+    const templates = await json(await ctx.call('GET','/templates?kind=agent'));
+    const template = templates.templates[0];
+    const target = { template_id:template.id,version:template.latest_version,source_task_id:source.taskId };
+    const created = await ctx.call('POST',collection+'/experiments',{body:{
+      purpose:'compare_revisions',cases:[item.sha256],model:'fixture',repeats:1,baseline:target,candidate:target,
+      budget:{input_tokens:3000,output_tokens:300,seconds:120}
+    }});
+    expect(created.status).toBe(201);
+    const experiment = await json(created);
+    // Resume at the persisted-admission boundary with the older fake runtime's genuine task history.
+    ctx.store.db.prepare('UPDATE experiment_turns SET ardent_id=?, started_ms=? WHERE experiment_id=?')
+      .run(source.ardentId, Date.now(), experiment.id);
+    ctx.magnus.finish(source.ardentId, {state:'completed',result:'correct'});
+    const advance=()=>ctx.call('POST',collection+'/experiments/'+experiment.id+'/advance');
+    expect((await advance()).status).toBe(200);
+    const result=await json(await advance());
+    expect(result.state).toBe('finished');
+    expect(result.report.coverage.fully_scored).toBe(0);
+    for (const t of result.report.turns) expect(t.result).toMatchObject({
+      state:'incomplete',answer:'correct',execution_receipt:{verification:'unavailable'}
+    });
+  });
+});
+
+describe('project evaluation cases', () => {
+  it('persists only reviewed input, rejects cross-project sources, and deduplicates the same case', async () => {
+    const { project, team } = await room();
+    const parent = await turn(team.id, 'Private original passage for this test');
+    const body = { title: 'Test brief', input: 'Public redacted packet', source_task_id: parent.taskId,
+      checks: [{ kind: 'contains', label: 'Preflight', expected: 'verify-index' }] };
+    const path = `/projects/${project.id}/evaluation-cases`;
+    const created = await json(await ctx.call('POST', path, { body }));
+    expect(created.sha256).toMatch(/^[a-f0-9]{64}$/);
+    expect((await json(await ctx.call('POST', path, { body }))).sha256).toBe(created.sha256);
+    const catalog = await json(await ctx.call('GET', path));
+    expect(catalog.cases).toHaveLength(1);
+    expect(JSON.stringify(catalog)).not.toContain('Private original passage');
+    const foreign = await createProject(ctx);
+    expect((await ctx.call('POST', `/projects/${foreign.id}/evaluation-cases`, { body })).status).toBe(404);
+    const changed = await json(await ctx.call('POST', path, { body: { ...body, parent_sha256: created.sha256, input: 'Second packet' } }));
+    expect(changed.sha256).not.toBe(created.sha256);
+    expect(changed.parent_sha256).toBe(created.sha256);
+  });
+});
+
+describe('comparison variations', () => {
+  it('binds the fork and its result to its originating Studio task and deduplicates a retry', async () => {
+    const { team } = await room();
+    const parent = await turn(team.id);
+    ctx.magnus.finish(parent.ardentId, { state: 'completed', result: result('Original brief') });
+    const path = `/tasks/${parent.taskId}/variations`;
+    const body = { source_attempt: parent.ardentId, change: 'Revise the order.' };
+    const first = await ctx.call('POST', path, { body, key: 'variation-first' });
+    if (!ardentPreviewSubmitSchema.safeParse({ prompt: body.change, overrides: { variation_of: parent.ardentId } }).success) {
+      expect(first.status).toBe(409);
+      expect((await json(first)).error.code).toBe('VARIATION_UNAVAILABLE');
+      expect((await json(await ctx.call('GET', path))).variations).toEqual([]);
+      return;
+    }
+    expect(first.status).toBe(201);
+    const saved = await json(first);
+    expect((await json(await ctx.call('POST', path, { body, key: 'variation-first' }))).variation_id).toBe(saved.variation_id);
+    expect((await json(await ctx.call('GET', path))).variations).toHaveLength(1);
+    expect((await ctx.call('GET', `${path}/${saved.variation_id}`)).status).toBe(200);
+    const other = await turn(team.id, 'Independent task.');
+    const otherPath = `/tasks/${other.taskId}/variations`;
+    expect((await ctx.call('GET', `${otherPath}/${saved.variation_id}`)).status).toBe(404);
+    expect((await ctx.call('POST', otherPath, { body })).status).toBe(409);
+  });
+});
 
 describe('task recovery', () => {
   it('holds an interrupted run as unknown with its actions, and mark_not_applied continues it to one completion message', async () => {

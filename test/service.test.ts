@@ -58,7 +58,7 @@ describe('service wiring', () => {
       expect(await ready.json()).toMatchObject({ status: 'not_ready', checks: { magnus: { status: 'ok' }, hivemem: { status: 'ok' }, agents: { available: 0 } } });
       expect(requests).toContain('POST https://identity.example.com/api/v1/oauth/token');
       const templates = await (await fetch(`${base}/templates?kind=team`, { headers: { authorization: 'Bearer fixture' } })).json() as { templates: unknown[] };
-      expect(templates.templates).toHaveLength(4);
+      expect(templates.templates).toHaveLength(5);
     } finally {
       server.close();
     }

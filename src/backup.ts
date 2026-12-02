@@ -6,9 +6,10 @@
 // the database is copied again and the pass resumes with the blobs that newer copy records; a blob
 // still recorded by the newer copy and still missing is a real loss and fails the backup.
 import { createHash } from 'node:crypto';
-import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import Database from './db/sqlite.js';
+import { openDatabase, pendingMigrations } from './db/database.js';
 import { DATABASE_FILE } from './service.js';
 import { VERSION } from './version.js';
 
@@ -51,10 +52,31 @@ function snapshot(source: string, database: string): BlobRow[] {
 
 export async function backupDataDir(dataDir: string, target: string, options: BackupOptions = {}): Promise<BackupResult> {
   if (!isAbsolute(dataDir)) throw new BackupError('ARDENT_STUDIO_DATA must be an absolute path');
-  const source = join(dataDir, DATABASE_FILE);
-  if (!existsSync(source)) throw new BackupError(`No ${DATABASE_FILE} in ${dataDir}`);
   const out = resolve(target);
   if (out === resolve(dataDir) || out.startsWith(`${resolve(dataDir)}/`)) throw new BackupError('The backup directory must be outside the data directory');
+  return writeBackup(dataDir, out, options);
+}
+
+/** Called by the suite while Studio is stopped, first on the restored rehearsal copy. */
+export async function migrateDataDir(dataDir: string, backupDir: string): Promise<string | null> {
+  if (!isAbsolute(dataDir) || !isAbsolute(backupDir)) throw new BackupError('The data and backup directories must be absolute paths');
+  const database = join(dataDir, DATABASE_FILE);
+  const current = new Database(database, { readonly: true, fileMustExist: true });
+  try {
+    if (pendingMigrations(current).length === 0) return null;
+  } finally {
+    current.close();
+  }
+  mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+  const snapshotDir = mkdtempSync(join(backupDir, 'studio-'));
+  await writeBackup(dataDir, snapshotDir, {});
+  openDatabase(database).close();
+  return snapshotDir;
+}
+
+async function writeBackup(dataDir: string, out: string, options: BackupOptions): Promise<BackupResult> {
+  const source = join(dataDir, DATABASE_FILE);
+  if (!existsSync(source)) throw new BackupError(`No ${DATABASE_FILE} in ${dataDir}`);
   if (existsSync(out) && readdirSync(out).length) throw new BackupError(`${out} is not empty`);
   mkdirSync(out, { recursive: true, mode: 0o700 });
 

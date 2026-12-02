@@ -1,7 +1,8 @@
 // Portable agent definitions (hive-agent-definition/1) from agent templates: build one from a version,
 // import one as a new version, and check or create an agent from one through Magnus 3.3.0. Studio never
 // installs anything itself: Magnus validates and installs the definition as the acting Magnus ADMIN.
-import type { z } from 'zod';
+import { z } from 'zod';
+import { Definition, Turn, digest, report } from '../../evaluations/experiment.js';
 import { operationView } from '../../agents/operations.js';
 import { MagnusError } from '../../clients/magnus.js';
 import type { AgentTemplateBody, SourceDefinition } from '../../db/repos/templates.js';
@@ -10,7 +11,7 @@ import type {
   definitionDeployCheckRequestSchema, definitionDeployRequestSchema, importDefinitionRequestSchema,
 } from '../../shared/browser.js';
 import {
-  buildTemplateDefinition, credentialLikePaths, DefinitionError, templateBodyFromDefinition, verifyAgentDefinition, type AgentDefinition,
+  effectiveTemplateDefinition, credentialLikePaths, DefinitionError, templateBodyFromDefinition, verifyAgentDefinition, type AgentDefinition,
 } from '../../templates/definition.js';
 import { actorOf, requireProject, requireProjectRole, type RouteDeps } from '../deps.js';
 import { emberpathRefusal, forgetEmberpathKey } from '../emberpath-key.js';
@@ -22,6 +23,14 @@ const MAGNUS_TOO_OLD = 'This Magnus release has no agent definitions (Magnus 3.3
 
 function definitionError(error: DefinitionError): ApiError {
   return new ApiError(422, error.code, error.message, error.paths ? { paths: error.paths } : undefined);
+}
+
+type DeployTarget = z.infer<typeof definitionDeployCheckRequestSchema>;
+
+// Bind only portable content and non-secret target selections. Magnus checks the actual key on every install.
+function reviewDigest(definition: AgentDefinition, target: DeployTarget, subject: string): string {
+  return digest({ definition: definition.sha256, node: target.node_id, profile: target.profile,
+    port: target.api_port ?? null, bindings: target.bindings ?? {}, actor: subject });
 }
 
 /**
@@ -56,7 +65,7 @@ export function definitionRoutes(register: ReturnType<typeof createRouter>, deps
     if (!version) throw notFound('Template version');
     if (kind !== 'agent' || version.kind !== 'agent') throw new ApiError(422, 'NOT_AGENT_TEMPLATE', 'Only agent templates become agent definitions');
     try {
-      return { version, ...await buildTemplateDefinition(version,lucent) };
+      return { version, ...await effectiveTemplateDefinition(store,version,lucent) };
     } catch (error) {
       if (error instanceof DefinitionError) throw definitionError(error);
       throw error;
@@ -77,7 +86,7 @@ export function definitionRoutes(register: ReturnType<typeof createRouter>, deps
       preflight = await magnus.validateDefinition({ definition, nodeId: input.node_id, bindings: input.bindings, emberpath_client_key: input.emberpath_client_key },
         { actingSubject: actor.subject });
     } catch (error) { magnusDefinitionError(error); } finally { forgetEmberpathKey(input); }
-    return { body: { definition: { name: definition.name, sha256: definition.sha256 }, omitted, preflight } };
+    return { body: { definition: { name: definition.name, sha256: definition.sha256 }, omitted, preflight, ...(preflight.ok && input.profile ? { review_sha256: reviewDigest(definition,input,actor.subject ?? actor.userId) } : {}) } };
   });
 
   register('POST', '/templates/{templateId}/versions/{version}/deploy', async (_c, { params, body, principal, idempotencyKey }) => {
@@ -87,6 +96,26 @@ export function definitionRoutes(register: ReturnType<typeof createRouter>, deps
     const project = input.project_id ? requireProject(store, input.project_id) : undefined;
     if (project) requireProjectRole(deps.access, principal, project.id, 'editor');
     const { version, definition } = await versionDefinition(params,input.lucent);
+    const reviewed = reviewDigest(definition, input, actor.subject ?? actor.userId);
+    if (input.review_sha256 && reviewed !== input.review_sha256) {
+      throw new ApiError(409, 'DEPLOY_REVIEW_STALE', 'The definition or deployment target changed. Review the target again.');
+    }
+    let evidence: { experiment_id: string; report_sha256: string } | undefined;
+    if (input.experiment_id) {
+      if (!project || !input.review_sha256 || input.role_key) throw new ApiError(422, 'CANARY_TARGET_REQUIRED', 'Choose a project, a reviewed target and an unassigned canary profile.');
+      const row = store.db.prepare('SELECT definition FROM project_experiments WHERE project_id=? AND id=?').get(project.id,input.experiment_id);
+      if (!row) throw notFound('Project experiment');
+      const frozen = Definition.parse(JSON.parse(z.object({ definition: z.string() }).parse(row).definition));
+      const turns = z.array(Turn).parse(store.db.prepare('SELECT * FROM experiment_turns WHERE experiment_id=? ORDER BY seq').all(input.experiment_id));
+      const human = z.array(z.object({seq:z.number(),check_index:z.number(),passed:z.number()})).parse(store.db.prepare(
+        'SELECT seq,check_index,passed FROM experiment_grades WHERE experiment_id=? AND passed IS NOT NULL').all(input.experiment_id));
+      const scored = report(frozen, turns, human);
+      if (frozen.request.purpose !== 'compare_revisions' || frozen.candidate.definition_sha256 !== definition.sha256 ||
+        !turns.length || turns.some(t => !t.result) || scored.coverage.fully_scored !== scored.coverage.planned) {
+        throw new ApiError(409, 'CANDIDATE_EVIDENCE_MISMATCH', 'Choose a fully scored revision comparison for this exact definition.');
+      }
+      evidence = { experiment_id: input.experiment_id, report_sha256: digest(scored) };
+    }
     let accepted: { operationId: string };
     try {
       accepted = await magnus.installDefinition({ definition, nodeId: input.node_id, name: input.profile, bindings: input.bindings, apiPort: input.api_port,
@@ -102,7 +131,7 @@ export function definitionRoutes(register: ReturnType<typeof createRouter>, deps
       if (project) store.emit(project.id, 'agent.operation.updated', { operation: operationView(created, undefined) });
       store.record(actor, 'agent.create', { type: 'agent', id: ref }, {
         operation_id: created.id, template: { template_id: version.template_id, version: version.version },
-        definition: { name: definition.name, sha256: definition.sha256 }, skills: definition.skills.length,
+        definition: { name: definition.name, sha256: definition.sha256 }, skills: definition.skills.length, ...(input.review_sha256 ? { review_sha256: reviewed } : {}), ...evidence,
       }, idempotencyKey);
       return created;
     });
@@ -151,6 +180,9 @@ export function definitionRoutes(register: ReturnType<typeof createRouter>, deps
         const result = target
           ? { id: target.id, version: store.templates.addVersion('agent', target.id, { baseVersion: target.baseVersion, body: mapped.body, changelog, createdBy: actor.userId, sourceDefinition: source }) }
           : { id: store.templates.create('agent', { slug: store.templates.freeSlug('agent', mapped.body.name), source: 'user', body: mapped.body, changelog, createdBy: actor.userId, sourceDefinition: source }), version: 1 };
+        if (input.retain_portable_definition) {
+          store.db.prepare('INSERT INTO reviewed_portable_definitions VALUES (?,?,?)').run(result.id,result.version,JSON.stringify(definition));
+        }
         store.record(actor, 'template.import-definition', { type: 'template', id: result.id },
           { version: result.version, created: !target, definition: source, ignored: mapped.ignored.length }, idempotencyKey);
         return result;

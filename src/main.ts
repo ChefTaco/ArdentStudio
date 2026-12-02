@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { BackupError, backupDataDir } from './backup.js';
+import { BackupError, backupDataDir, migrateDataDir } from './backup.js';
 import { ConfigError, ENV_CATALOG, loadConfig } from './config.js';
 import { createLogger } from './logger.js';
 import { createService, listen, shutdown } from './service.js';
@@ -26,6 +26,26 @@ if (command === 'version' || command === '--version') {
     process.stderr.write(`Backup failed: ${error instanceof BackupError ? error.message : error instanceof Error ? error.message : 'unknown error'}\n`);
     process.exit(1);
   });
+} else if (command === 'migrate') {
+  if (process.argv.length !== 5 || process.argv[3] !== '--backup-dir' || !process.argv[4]) {
+    process.stderr.write('usage: ardent-studio migrate --backup-dir DIRECTORY\n');
+    process.exit(64);
+  }
+  try {
+    const backup = await migrateDataDir(process.env.ARDENT_STUDIO_DATA ?? '', process.argv[4]);
+    console.log(backup ? `Migrated Studio data. Pre-migration backup: ${backup}` : 'Studio data is current.');
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : 'Studio migration failed');
+    process.exitCode = 1;
+  }
+} else if (command === 'definition') {
+  try {
+    const { definitionCommand } = await import('./templates/definition-cli.js');
+    process.stdout.write(JSON.stringify(await definitionCommand(process.argv.slice(3)), null, 2) + '\n');
+  } catch (error) {
+    process.stderr.write((error instanceof Error ? error.message : 'Definition command failed') + '\n');
+    process.exitCode = 1;
+  }
 } else if (command === 'serve') {
   let config;
   try {
@@ -51,6 +71,6 @@ if (command === 'version' || command === '--version') {
   process.on('SIGTERM', () => onSignal('SIGTERM'));
   process.on('SIGINT', () => onSignal('SIGINT'));
 } else {
-  process.stderr.write('usage: ardent-studio [serve | env | version | backup <dir>]\n');
+  process.stderr.write('usage: ardent-studio [serve | env | version | backup <dir> | migrate --backup-dir DIRECTORY | definition verify|seal|smoke FILE [PROMPT_FILE]]\n');
   process.exit(64);
 }

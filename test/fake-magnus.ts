@@ -673,7 +673,7 @@ export class FakeMagnusServer {
     if (rest === 'memory/status') return ok(response, { status: this.memory.get(ref) ?? 'ready', agent_id: ref, workspace_id: 'default', retrieval: null, storage: null, reason: null });
     if (rest === 'skills') return ok(response, { skills: this.skillMap.get(ref) ?? [] });
     if (rest === 'status') return ok(response, { version: '2.2.0', profile, backend: 'llamacpp', tasks: this.tasks.size,
-      ...(this.lucent.has(ref) ? { capabilities: { extensions: { lucent: 1 } } } : {}) });
+      capabilities: { task_variation: 1, ...(this.lucent.has(ref) ? { extensions: { lucent: 1 } } : {}) } });
     if (rest.startsWith('plugins/')) return this.lucentRead(response, ref, level, rest, url.searchParams);
     if (rest === 'config') {
       if (!this.allowAgentEdits) return fail(response, 403, 'FORBIDDEN', 'Resource config is not allowed for this identity');

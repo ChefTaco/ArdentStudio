@@ -41,6 +41,7 @@ HiveMem back in line.
 
 - Migrations are numbered and additive and run on start, each in a transaction. The service
   refuses to start on a database written by a newer version: upgrade instead of downgrading.
+- A signed suite upgrade across schema 17 stops Studio and invokes `ardent-studio migrate --backup-dir /data/migration-backups` on its rehearsal and live stores. Each pending migration run first saves the SQLite database and verifies its referenced blobs. Repeating the command on current data leaves it untouched. Roll back with the matching full pre-upgrade backup.
 - Back up before upgrading.
 
 ## Health

@@ -15,11 +15,11 @@ const agentBody = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe('seed templates', () => {
-  it('load the four generic teams with their agent templates, once', async () => {
+  it('load the generic teams with their agent templates, once', async () => {
     ctx = await createTestContext();
     expect(loadSeedTemplates(ctx.store)).toBe(0);
     const teams = ctx.store.templates.list({ kind: 'team', archived: 'false' });
-    expect(teams.map(item => item.name).sort()).toEqual(['Adventure Studio', 'Deliberation Panel', 'Development Team', 'Research Team']);
+    expect(teams.map(item => item.name).sort()).toEqual(['Adventure Studio', 'Deliberation Panel', 'Development Team', 'Research Team', 'Upgrade Brief Review']);
     expect(teams.every(item => item.source === 'seed' && item.latest_version === 1)).toBe(true);
     const agents = ctx.store.templates.list({ kind: 'agent', archived: 'false' });
     expect(agents).toHaveLength(TEAM_SEEDS.reduce((sum, team) => sum + team.roles.length, 0));
@@ -29,6 +29,7 @@ describe('seed templates', () => {
     ctx = await createTestContext();
     const rosters = Object.fromEntries(TEAM_SEEDS.map(team => [team.name, team.roles.map(role => role.name)]));
     expect(rosters).toEqual({
+      'Upgrade Brief Review': ['Brief Producer', 'Brief Reviewer'],
       'Research Team': ['Lead Researcher', 'Source Scout', 'Analyst', 'Fact Checker', 'Editor'],
       'Development Team': ['Tech Lead', 'Planner', 'Implementer', 'Reviewer', 'Release Writer'],
       'Adventure Studio': ['Story Lead', 'Worldbuilder', 'Cartographer', 'Encounter Designer', 'Continuity Editor', 'Layout Editor'],

@@ -673,3 +673,42 @@ Each record (`hiveAuditRecordSchema` in `src/shared/browser.ts`, the suite-wide 
 | `details` | Flat scalars, redacted with the suite log redaction, at most 4 KB, strings at most 512 characters. Lists of values are joined with commas, other lists become `<key>_count`, nested objects are dropped |
 
 Permissions: see [Oathweave](OATHWEAVE.md#audit-export).
+
+### Comparison variations
+
+Open a settled Ardent attempt in a project task and send a change to `POST /tasks/{taskId}/variations` with the usual idempotency key. The body contains `source_attempt` (the Ardent task UUID belonging to this Studio task) and `change`. The runtime creates a separate text-only preview with no callable tools or live memory. A compatible Magnus contract and a profile advertising `task_variation` are required. An unsupported combination reports unavailability.
+
+`GET /tasks/{taskId}/variations` lists the newest 100 comparisons. `GET /tasks/{taskId}/variations/{variationId}` reads the recorded child's status and answer. Studio resolves the agent from the project task and checks project access before resolving the child. A variation ID from a different task cannot be used to read its results.
+
+### Project evaluations
+
+Save the redacted input and scoring criteria at `POST /projects/{projectId}/evaluation-cases`. The source task and optional reviewed revision must belong to that project. A new version references the preceding case digest. Cases are immutable and never enter the project's knowledge index. Deterministic checks support exact JSON fields and text inclusion. Human criteria stay pending until reviewed.
+
+Create a matched study at `POST /projects/{projectId}/experiments`. Supply the case digests, two immutable agent template versions with bound project source tasks, model, repeat count and per-arm budgets. Choose revision comparison or solo versus producer–reviewer. The latter uses the same producer on both sides; the candidate supplies the reviewer. Each step is a fresh, tool-free Ardent preview. Template omissions are preserved in the report; this study exercises the frozen persona against a packet and recorded inputs.
+
+The owner advances the study using `POST /projects/{projectId}/experiments/{experimentId}/advance`. A durable step and remote idempotency key allow resumption after disconnects. Project readers can inspect the report with GET. The report includes every answer, model request references, token counts, run times and independent checks. Missing meters stay unknown. Protocol 2 scores a single JSON fence separately from field correctness. The first protocol retains its original scoring rule.
+
+## Review an agent definition in Git
+
+Export a template version using its `definition` endpoint. Save the `definition` object as `agent.json` and review the accompanying `omitted` list. Keep bindings and credentials in the target environment. Edit persona text or pinned package versions on a branch. Reseal into a separate file so a failing command leaves the source available.
+
+```sh
+ardent-studio definition verify agent.json
+ardent-studio definition seal agent.json > candidate.json
+ardent-studio definition verify candidate.json
+git diff --no-index agent.json candidate.json
+```
+
+For a core llama.cpp persona, start a local Ardent profile with bounded evaluation support. Set `ARDENT_URL` to its loopback management endpoint, `ARDENT_API_TOKEN` to its management credential, and `ARDENT_MODEL_BINDING` when the definition leaves the alias unbound. Run `ardent-studio definition smoke candidate.json prompt.txt`. The CLI checks the accepted task ID, effective persona digest and requested model binding against each recorded model attempt. Its receipt includes the candidate digest, request IDs, any provider-reported model, and the answer. This exercises the persona in a new text-only session. Definitions requiring skills, extensions or extra capabilities need a managed development node to verify those pins.
+
+Import the candidate with `retain_portable_definition: true` to retain its exact Git digest and original skill and extension pins. The editable template is a projection of that artifact. A new hand-edited template version builds its own definition.
+
+In Studio, review the target profile and bindings. Clients can include `profile` and optional `api_port` on deploy-check, then send its `review_sha256` on deploy. A changed target requires a fresh review. To associate scored project evidence, send the project ID and revision experiment ID with the reviewed request and leave the canary unassigned. Magnus checks its grants and preflight at install. Keep the existing profile assigned until the canary passes its smoke task.
+
+### Human evaluation criteria
+
+For a case with a human rubric, retrieve the experiment’s `blind-grades` collection. Each opaque item contains the prompt, answer and criterion. Record a pass or fail once against its grade ID. The project report shows pending judgments as unknown. Independent grading uses the blind view before examining the experiment’s arm labels. Model timings cover execution. Human scoring happens afterward. Optional severities on case checks are minor, major and critical. Checks without a declared severity are unclassified.
+
+New matched experiments freeze the ordered case-set digest and fixed sampling (temperature 0, top-p 1, seed 0, thinking disabled). They require Ardent evaluation capability level 2. Backend and hardware variation can still affect the answers.
+
+New project comparisons save this execution receipt for each completed turn. Missing or mismatched evidence leaves the pair inconclusive. Older experiments retain their original scoring and provenance.

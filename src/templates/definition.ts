@@ -8,6 +8,7 @@ import {
   type AgentDefinition, type AgentDefinitionBody,
 } from '@hivemagnus/magnus-contracts/agent-definition';
 import type { z } from 'zod';
+import type { Store } from '../db/store.js';
 import type { AgentTemplateBody } from '../db/repos/templates.js';
 import { agentTemplateBodySchema, emberpathAliasSchema, type definitionOmissionSchema, type integrationSchema } from '../shared/browser.js';
 
@@ -113,6 +114,18 @@ export async function buildTemplateDefinition(version: TemplateVersionInput, luc
   const checked = await verifyAgentDefinition(definition);
   if (!checked.ok) throw new DefinitionError('DEFINITION_INCOMPLETE', `This version cannot be a definition: ${checked.detail}`.slice(0, 500));
   return { definition: checked.definition, omitted };
+}
+
+/** A Git-reviewed import can retain the exact portable object alongside its editable Studio projection. */
+export async function effectiveTemplateDefinition(store: Store, version: TemplateVersionInput, lucent?: AgentDefinitionBody['extensions'][number]) {
+  const retained = store.db.prepare('SELECT sealed_json FROM reviewed_portable_definitions WHERE template_id=? AND version=?')
+    .get(version.template_id,version.version) as { sealed_json: string } | undefined;
+  if (!retained) return buildTemplateDefinition(version,lucent);
+  const checked = await verifyAgentDefinition(JSON.parse(retained.sealed_json));
+  if (!checked.ok) throw new DefinitionError('DEFINITION_INVALID','The retained definition failed integrity verification');
+  if (lucent && !checked.definition.extensions.some(e => e.name === lucent.name && e.version === lucent.version && e.integrity === lucent.integrity && e.package_tree_sha256 === lucent.package_tree_sha256))
+    throw new DefinitionError('DEFINITION_INVALID','Edit, reseal and import the definition to change a reviewed extension');
+  return { definition: checked.definition, omitted: [] as DefinitionOmission[] };
 }
 
 /**

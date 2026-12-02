@@ -158,6 +158,15 @@ describe('definition import', () => {
     expect(ctx.store.audit.list({ targetId: template.id }).some(entry => entry.action === 'template.import-definition')).toBe(true);
   });
 
+  it('retains the exact Git definition including extension pins for an explicitly reviewed import', async () => {
+    ctx = await createTestContext();
+    const imported = await json(await ctx.call('POST','/templates/import-definition',{ body: {
+      definition: fixture.sealed, retain_portable_definition: true } }));
+    const built = await exported(imported.template.id, imported.version);
+    expect(built.definition).toEqual(fixture.sealed);
+    expect(built.omitted).toEqual([]);
+  });
+
   it('creates a new template for a definition from elsewhere and lists what a template cannot hold', async () => {
     ctx = await createTestContext();
     const imported = await ctx.call('POST', '/templates/import-definition', { body: { definition: fixture.sealed } });
@@ -242,6 +251,20 @@ describe('create agent from definition', () => {
       expect((await json(old)).error).toMatchObject({ code: 'MAGNUS_UPGRADE_REQUIRED', message: expect.stringMatching(/Magnus 3\.3\.0/) });
     }
     expect((await check({ node_id: 'node3', bindings: { 'secret:not a key': 'x' } })).status).toBe(400);
+  });
+
+  it('binds a successful deployment review to the target and rejects stale selections', async () => {
+    ctx = await createTestContext();
+    const template = await userTemplate();
+    const base = '/templates/' + template.id + '/versions/1';
+    const target = { node_id: 'node3', profile: 'canary', bindings: ALL_BOUND, emberpath_client_key: EMBERPATH_KEY };
+    const checked = await json(await ctx.call('POST', base+'/deploy-check', { body: target }));
+    expect(checked.review_sha256).toMatch(/^[0-9a-f]{64}$/u);
+    const apply = (extra: Record<string,unknown>) => ctx.call('POST', base+'/deploy', { body: { ...target, review_sha256: checked.review_sha256, ...extra } });
+    expect((await json(await apply({ profile: 'different' }))).error.code).toBe('DEPLOY_REVIEW_STALE');
+    expect((await json(await apply({ api_port: 15443 }))).error.code).toBe('DEPLOY_REVIEW_STALE');
+    expect((await json(await apply({ experiment_id: '00000000-0000-4000-8000-000000000001' }))).error.code).toBe('CANARY_TARGET_REQUIRED');
+    expect((await apply({})).status).toBe(201);
   });
 
   it('installs through Magnus once the preflight passes and relays the definition operation', async () => {

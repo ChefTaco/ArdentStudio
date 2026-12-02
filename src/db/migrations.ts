@@ -742,4 +742,66 @@ CREATE TABLE knowledge_retirements (
 CREATE INDEX knowledge_retirements_due ON knowledge_retirements (next_attempt_at);
 `,
   },
+  {
+    id: 13,
+    name: 'task_variations',
+    sql: `
+CREATE TABLE task_variations (
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  variation_id TEXT NOT NULL,
+  agent_ref TEXT NOT NULL,
+  source_attempt TEXT NOT NULL,
+  change_text TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (task_id, variation_id)
+);
+`,
+  },
+  {
+    id: 14,
+    name: 'project_evaluation_cases',
+    sql: `
+CREATE TABLE evaluation_cases (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  sha256 TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (project_id, sha256)
+);
+`,
+  },
+  {
+    id: 15, name: 'matched_agent_experiments',
+    sql: `
+CREATE TABLE project_experiments (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  sha256 TEXT NOT NULL, definition TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX project_experiments_project ON project_experiments(project_id, created_at);
+CREATE TABLE experiment_turns (
+  experiment_id TEXT NOT NULL REFERENCES project_experiments(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL, case_sha256 TEXT NOT NULL, pair INTEGER NOT NULL, arm TEXT NOT NULL,
+  role TEXT NOT NULL, started_ms INTEGER, ardent_id TEXT, result TEXT, PRIMARY KEY (experiment_id, seq)
+);
+`,
+  },
+  {
+    id: 16, name: 'reviewed_portable_definitions',
+    sql: `CREATE TABLE reviewed_portable_definitions (
+      template_id TEXT NOT NULL, version INTEGER NOT NULL, sealed_json TEXT NOT NULL,
+      PRIMARY KEY(template_id,version),
+      FOREIGN KEY(template_id,version) REFERENCES agent_template_versions(template_id,version)
+    );
+    CREATE TRIGGER reviewed_portable_definitions_immutable BEFORE UPDATE ON reviewed_portable_definitions
+      BEGIN SELECT RAISE(ABORT, 'reviewed definition is immutable'); END;`,
+  },
+  {
+    id: 17, name: 'blinded_evaluation_grading',
+    sql: `CREATE TABLE experiment_grades (
+      id TEXT PRIMARY KEY, experiment_id TEXT NOT NULL, seq INTEGER NOT NULL, check_index INTEGER NOT NULL,
+      passed INTEGER CHECK (passed IN (0,1)), graded_by TEXT, graded_at TEXT,
+      UNIQUE(experiment_id,seq,check_index),
+      FOREIGN KEY(experiment_id,seq) REFERENCES experiment_turns(experiment_id,seq) ON DELETE CASCADE
+    );`,
+  },
 ];
