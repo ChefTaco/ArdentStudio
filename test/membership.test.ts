@@ -105,6 +105,16 @@ describe('project membership', () => {
     const stream = await connect(project.id, reviewer);
     expect(stream.response.status).toBe(200);
 
+    for (const collection of ['evaluation-cases','experiments']) {
+      const url='/projects/'+project.id+'/'+collection;
+      expect((await ctx.call('GET',url,{token:member})).status).toBe(404);
+      expect((await ctx.call('GET',url,{token:reviewer})).status).toBe(200);
+      expect((await ctx.call('POST',url,{token:reviewer,body:{}})).status).toBe(403);
+    }
+    const grades='/projects/'+project.id+'/experiments/00000000-0000-4000-8000-000000000001/blind-grades';
+    expect((await ctx.call('GET',grades,{token:member})).status).toBe(404);
+    expect((await ctx.call('POST',grades+'/00000000-0000-4000-8000-000000000002',{token:reviewer,body:{passed:true}})).status).toBe(403);
+
     // A Studio admin owns every project.
     expect((await json(await ctx.call('GET', `/projects/${project.id}/members`, { token: admin }))).access).toEqual({ mode: 'members', role: 'owner' });
 
