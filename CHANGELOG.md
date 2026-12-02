@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [0.12.0] - 2026-12-02
 
+- Pin the published Magnus 4.4.0 service contract for isolated previews. The suite can now invoke `migrate --backup-dir` on the stopped Studio store to verify a database and blob backup before applying schema changes.
+
 - Verify the local smoke and new project comparisons against model-attempt receipts for the selected task, persona and model binding.
 
 - Add database migrations 13–17 for variations, evaluation cases, experiments, retained Git definitions and blinded human grades. Back up the Studio data directory and allow the suite migration before upgrading. Restore the pre-upgrade backup to return to the earlier schema.

@@ -39,15 +39,10 @@ export function migrate(db: Db, migrations: readonly Migration[] = MIGRATIONS): 
   }
   db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
     id INTEGER PRIMARY KEY, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL)`);
-  const applied = db.prepare('SELECT id, name, checksum FROM schema_migrations ORDER BY id').all() as Array<{ id: number; name: string; checksum: string }>;
-  for (const row of applied) {
-    const known = migrations[row.id - 1];
-    if (!known) throw new MigrationError(`Database has migration ${row.id} (${row.name}), which this version does not know. Upgrade ArdentStudio instead of downgrading.`);
-    if (migrationChecksum(known) !== row.checksum) throw new MigrationError(`Migration ${row.id} (${row.name}) differs from the one applied to this database`);
-  }
+  const pending = pendingMigrations(db, migrations);
   const ran: number[] = [];
   const record = db.prepare('INSERT INTO schema_migrations (id, name, checksum, applied_at) VALUES (?, ?, ?, ?)');
-  for (const migration of migrations.slice(applied.length)) {
+  for (const migration of pending) {
     db.transaction(() => {
       db.exec(migration.sql);
       record.run(migration.id, migration.name, migrationChecksum(migration), new Date().toISOString());
@@ -55,6 +50,18 @@ export function migrate(db: Db, migrations: readonly Migration[] = MIGRATIONS): 
     ran.push(migration.id);
   }
   return ran;
+}
+
+/** Verify the retained history before deciding whether a stopped store needs a backup. */
+export function pendingMigrations(db: Db, migrations: readonly Migration[] = MIGRATIONS): readonly Migration[] {
+  const applied = db.prepare('SELECT id, name, checksum FROM schema_migrations ORDER BY id').all() as Array<{ id: number; name: string; checksum: string }>;
+  for (const [index, row] of applied.entries()) {
+    const known = migrations[row.id - 1];
+    if (!known) throw new MigrationError(`Database has migration ${row.id} (${row.name}), which this version does not know. Upgrade ArdentStudio instead of downgrading.`);
+    if (row.id !== index + 1) throw new MigrationError('Applied migrations have a gap');
+    if (migrationChecksum(known) !== row.checksum) throw new MigrationError(`Migration ${row.id} (${row.name}) differs from the one applied to this database`);
+  }
+  return migrations.slice(applied.length);
 }
 
 export function schemaVersion(db: Db): number {

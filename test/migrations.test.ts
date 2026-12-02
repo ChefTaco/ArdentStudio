@@ -1,8 +1,9 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import Database from '../src/db/sqlite.js';
+import { migrateDataDir } from '../src/backup.js';
 import { MigrationError, migrate, openDatabase, schemaVersion } from '../src/db/database.js';
 import { MIGRATIONS } from '../src/db/migrations.js';
 
@@ -150,4 +151,27 @@ describe('migrations', () => {
     expect(() => db.prepare('DELETE FROM team_template_versions').run()).toThrow(/immutable/);
     db.close();
   });
+});
+
+it('backs up the stopped schema 12 store before migration, and leaves a current store alone', async () => {
+  dir = mkdtempSync(join(tmpdir(), 'studio-stopped-migrate-'));
+  const database = join(dir, 'studio.sqlite');
+  const older = MIGRATIONS.slice(0, 12);
+  const original = openDatabase(database, older);
+  original.exec("CREATE TABLE migration_probe (value TEXT); INSERT INTO migration_probe VALUES ('keep')");
+  original.close();
+  const backups = join(dir, 'migration-backups');
+  const snapshot = await migrateDataDir(dir, backups);
+  expect(snapshot).toBeTruthy();
+  const before = openDatabase(join(snapshot!, 'studio.sqlite'), older);
+  expect(schemaVersion(before)).toBe(12);
+  expect(before.prepare('SELECT value FROM migration_probe').get()).toEqual({ value: 'keep' });
+  before.close();
+  expect(() => openDatabase(database, older)).toThrow(/does not know/);
+  const after = openDatabase(database);
+  expect(schemaVersion(after)).toBe(MIGRATIONS.length);
+  expect(after.prepare('SELECT value FROM migration_probe').get()).toEqual({ value: 'keep' });
+  after.close();
+  expect(await migrateDataDir(dir, backups)).toBeNull();
+  expect(readdirSync(backups)).toHaveLength(1);
 });
