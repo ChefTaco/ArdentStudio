@@ -43,6 +43,16 @@ describe('matched workflow evaluations', () => {
     expect(blind.pairs[1]!.delta.defects).toBeNull();
   });
 
+  it('exposes reviewer claims against a passing field as well as unscored claims', () => {
+    const definition: Definition = {...def,protocol:'hive-evaluation/3'};
+    const rows=turns();
+    for(const row of rows.slice(0,4)) row.result={state:'completed',answer:'{"preflight":"hidden-gold-command"}',finished_ms:2000,
+      input_tokens:10,output_tokens:3,queue_ms:0,runtime_ms:50,attempts:1,model_requests:[],issue:null};
+    const issue={quote:'command',source:'A1',issue:'Check the command'};
+    rows[2]!.result!.answer=JSON.stringify({findings:[{...issue,field:'preflight'},{...issue,field:'tone'}]});
+    expect(report(definition,rows).pairs[0]!.candidate.reviewer_findings?.map(f=>f.assessment)).toEqual(['draft_passed_check','outside_scored_rubric']);
+  });
+
   it('does not award inherited JSON properties or score malformed output', () => {
     expect(grades(sample, 'broken')).toEqual([{ label: 'Required command', passed: null }, { label: 'Bare JSON object', passed: false }]);
     expect(grades(sample, '```json\n{"preflight":"hidden-gold-command"}\n```')).toEqual([{ label: 'Required command', passed: true }, { label: 'Bare JSON object', passed: false }]);

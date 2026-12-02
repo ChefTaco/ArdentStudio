@@ -46,7 +46,7 @@ export const TEAM_SEEDS: readonly TeamSeed[] = [
   {
     slug: 'upgrade-brief-review', name: 'Upgrade Brief Review', category: 'operations',
     purpose: 'Compare a solo producer with a producer and reviewer using the same source packet and grading rubric.',
-    examples: ['Cited release brief', 'Measure time, tokens and defects', 'Starter: https://github.com/ChefTaco/Ardent/tree/15e300fc00cea4795f30e03444214a3d7e69cb15/client/examples/upgrade-brief'],
+    examples: ['Cited release brief', 'Measure time, tokens and defects', 'Starter: https://github.com/ChefTaco/Ardent/tree/7e92996c94ccb9c97815176207d3fbe892f1f0dd/client/examples/upgrade-brief'],
     stages: ['create', 'review', 'revise', 'deliver'],
     roles: [
       { key: 'brief_producer', name: 'Brief Producer', coordinator: true, stage: 'create',

@@ -708,3 +708,5 @@ In Studio, review the target profile and bindings. Clients can include `profile`
 ### Human evaluation criteria
 
 For a case with a human rubric, retrieve the experiment’s `blind-grades` collection. Each opaque item contains the prompt, answer and criterion. Record a pass or fail once against its grade ID. The project report shows pending judgments as unknown. Independent grading uses the blind view before examining the experiment’s arm labels. Model timings cover execution. Human scoring happens afterward. Optional severities on case checks are minor, major and critical. Checks without a declared severity are unclassified.
+
+New matched experiments freeze the ordered case-set digest and fixed sampling (temperature 0, top-p 1, seed 0, thinking disabled). They require Ardent evaluation capability level 2. Backend and hardware variation can still affect the answers.

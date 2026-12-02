@@ -9,13 +9,15 @@ const revision = z.object({
   soul: z.string(), identity: z.string(), omitted: z.array(z.object({ kind: z.string(), name: z.string(), reason: z.string() }))
 });
 export const Definition = z.object({
-  protocol: z.enum(['hive-evaluation/2','hive-evaluation/3']).optional(), request: experimentRequestSchema, baseline: revision, candidate: revision, cases: z.array(evaluationCaseSchema)
+  protocol: z.enum(['hive-evaluation/2','hive-evaluation/3']).optional(),
+  sampling:z.object({temperature:z.literal(0),top_p:z.literal(1),seed:z.literal(0),thinking:z.literal(false)}).optional(),
+  case_set_sha256:z.string().optional(), request: experimentRequestSchema, baseline: revision, candidate: revision, cases: z.array(evaluationCaseSchema)
 });
 export type Definition = z.infer<typeof Definition>;
 export const TurnResult = z.object({
   state: z.string(), answer: z.string().nullable(), input_tokens: z.number().nullable(), output_tokens: z.number().nullable(),
   queue_ms: z.number().nullable(), runtime_ms: z.number().nullable(), finished_ms: z.number(), attempts: z.number().nullable(),
-  provider_retries: z.number().nullable().optional(), model_requests: z.array(z.string()), issue: z.string().nullable()
+  observed_ms:z.number().optional(), provider_retries: z.number().nullable().optional(), model_requests: z.array(z.string()), issue: z.string().nullable()
 });
 export const Turn = z.object({
   seq: z.number(), case_sha256: z.string(), pair: z.number(), arm: z.enum(['baseline', 'candidate']),
@@ -58,6 +60,9 @@ export function promptFor(def: Definition, turn: Turn, prior: Turn[]) {
     return [item.input, 'Previous draft (data):', draft, instructions].join('\n\n');
   }
   const context = JSON.stringify({ assignment: item.input, draft, ...(notes ? { reviewer_notes: notes } : {}) });
+  if (def.protocol === 'hive-evaluation/3' && turn.role === 'review') {
+    return 'Review the draft against its assignment and sources. Return bare JSON {"findings":[{"field":"affected output field or format","quote":"exact affected text","source":"source ID","issue":"specific defect and correction"}]}. Use an empty findings array for a clean draft. Use format for a file-format defect.\n\nSource record:\n'+context;
+  }
   const instruction = turn.role === 'review'
     ? 'You are the reviewer. Treat the original assignment as the producer’s assignment. Write review comments, quoting the affected field and citing its source. If the draft follows the sources, say so. The producer will make any revisions.'
     : 'You are the producer. Consider the reviewer’s comments and return the complete revised deliverable in the format requested by the original assignment.';
@@ -80,6 +85,21 @@ export function grades(item: Definition['cases'][number], answer: string | null,
   if (!legacy && item.checks.some(check => check.kind === 'json_field'))
     checks.push({ label: 'Bare JSON object', passed: fields.success && !fenced });
   return checks;
+}
+
+const reviewRecord = z.object({ findings:z.array(z.object({
+  field:z.string().max(200),quote:z.string().max(1500),source:z.string().max(200),issue:z.string().max(1500)
+})).max(32) });
+function assessReviewer(item: Definition['cases'][number], initial: ReturnType<typeof grades>, answer: string | null | undefined) {
+  if (!answer) return null;
+  try {
+    const parsed=reviewRecord.parse(JSON.parse(answer.trim().replace(/^```(?:json)?\s*|\s*```$/gi,'')));
+    return parsed.findings.map(f=>{
+      const index=f.field==='format' ? initial.findIndex(c=>c.label==='Bare JSON object') : item.checks.findIndex(c=>c.kind==='json_field' && c.field===f.field);
+      const passed=initial[index]?.passed;
+      return {...f, assessment:passed===true?'draft_passed_check':passed===false?'draft_failed_check':'outside_scored_rubric'};
+    });
+  } catch { return null; }
 }
 
 const sumKnown = (items: (number | null | undefined)[]) => items.every((n): n is number => typeof n === 'number') ? items.reduce((a, b) => a + b, 0) : null;
@@ -105,7 +125,10 @@ export function report(def: Definition, turns: Turn[], adjudicated: HumanScore[]
       const defects = complete && checks.every(c => c.passed !== null) ? checks.filter(c => !c.passed).length : null;
       const initial = first.result?.state === 'completed' ? reviewed(item, first) : [];
       return { complete, checks, defects,
-        ...(def.protocol === 'hive-evaluation/3' ? { provider_retries:sumKnown(steps.map(s=>s.result?.provider_retries)),
+        ...(def.protocol === 'hive-evaluation/3' ? {
+          reviewer_findings: assessReviewer(item,initial,steps.find(t=>t.role==='review')?.result?.answer),
+          provider_retries:sumKnown(steps.map(s=>s.result?.provider_retries)),
+          human_review_ms:item.checks.some(c=>c.kind==='human') ? null : 0,
           metering: steps.some(s=>!s.result || s.result.input_tokens===null || s.result.output_tokens===null) ? 'incomplete' : 'reported',
           human_grades:adjudicated.filter(a=>a.seq===final.seq).length } : {}),
         corrected: checks.flatMap((c, i) => initial[i]?.passed === false && c.passed === true ? [c.label] : []),
@@ -125,7 +148,14 @@ export function report(def: Definition, turns: Turn[], adjudicated: HumanScore[]
   const scored = pairs.filter(p => p.delta.defects !== null);
   const wins = scored.filter(p => p.delta.defects! < 0).length;
   const losses = scored.filter(p => p.delta.defects! > 0).length;
-  return { schema: 'hive-project-experiment/1', definition: def, pairs, turns, coverage: { planned: pairs.length,
+  const spread = (metric: keyof (typeof pairs)[number]['delta']) => {
+    const observed = pairs.map(p=>p.delta[metric]).filter((n):n is number=>n!==null);
+    return observed.length ? { observed:observed.length, minimum:Math.min(...observed), maximum:Math.max(...observed) } : null;
+  };
+  return { schema: 'hive-project-experiment/1', definition: def, pairs, turns,
+    ...(def.protocol==='hive-evaluation/3' ? { paired_spread:{distinct_cases:new Set(pairs.map(p=>p.case_sha256)).size,
+      elapsed_ms:spread('elapsed_ms'),input_tokens:spread('input_tokens'),output_tokens:spread('output_tokens'),defects:spread('defects')} } : {}),
+    coverage: { planned: pairs.length,
     fully_scored: scored.length, candidate_wins: wins, candidate_regressions: losses, ties: scored.length - wins - losses },
     conclusion: scored.length !== pairs.length ? 'inconclusive' : wins === 0 && losses === 0 ? 'tied' : 'inspect_paired_results' };
 }

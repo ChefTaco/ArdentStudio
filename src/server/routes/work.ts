@@ -131,7 +131,7 @@ export function workRoutes(register: ReturnType<typeof createRouter>, deps: AppD
       throw new ApiError(409, 'ATTEMPT_UNAVAILABLE', 'Choose an execution attempt recorded on this project task');
     const key = createHash('sha256').update(JSON.stringify([actor.userId, task.id, idempotencyKey])).digest('hex');
     // The node and runtime each reject an unsupported override. Never fall back to a normal preview.
-    const request = ardentPreviewSubmitSchema.safeParse({ prompt: input.change, overrides: { variation_of: input.source_attempt }, idempotency_key: key });
+    const request = ardentPreviewSubmitSchema.safeParse({ prompt: input.change, overrides: { variation_of: input.source_attempt, evaluation:{ input_tokens:16000,output_tokens:2048,seconds:120 } }, idempotency_key: key });
     if (!request.success) throw new ApiError(409, 'VARIATION_UNAVAILABLE', 'This Studio build needs the Magnus contract for task variations');
     const context = { actingSubject: actor.subject };
     const profile = await deps.magnus.status(task.ardent.agent_ref, context);

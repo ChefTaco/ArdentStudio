@@ -51,7 +51,7 @@ export function experimentRoutes(register: ReturnType<typeof createRouter>, { st
       return { ...evaluationCaseInputSchema.parse(JSON.parse(saved.payload)), created_at: saved.created_at, sha256 };
     });
     const [baseline, candidate] = await Promise.all([freeze(project.id, request.baseline), freeze(project.id, request.candidate)]);
-    const definition = Definition.parse({ protocol: 'hive-evaluation/3', request, baseline, candidate, cases });
+    const definition = Definition.parse({ protocol: 'hive-evaluation/3', sampling:{temperature:0,top_p:1,seed:0,thinking:false}, case_set_sha256:digest(request.cases), request, baseline, candidate, cases });
     const id = randomUUID();
     store.tx(() => {
       store.db.prepare('INSERT INTO project_experiments VALUES (?,?,?,?,?,?)').run(id, project.id, digest(definition), JSON.stringify(definition), actor.userId, store.clock.now().toISOString());
@@ -134,7 +134,8 @@ export function experimentRoutes(register: ReturnType<typeof createRouter>, { st
         const queued = models[0] ? Math.max(0,models[0].started_ms-task.created_ms) : null;
         finish({ state: task.state, answer: task.result, input_tokens: metered ? models.reduce((s,m) => s + m.usage!.promptTokens,0) : null,
           output_tokens: metered ? models.reduce((s,m) => s + m.usage!.completionTokens,0) : null,
-          queue_ms: queued, runtime_ms: Math.max(0,task.updated_ms-task.created_ms), finished_ms: clock(), attempts: history.success ? models.length : null, provider_retries:retries,
+          queue_ms: queued, runtime_ms: Math.max(0,task.updated_ms-task.created_ms), finished_ms: definition.protocol==='hive-evaluation/3' && task.updated_ms >= (t.started_ms ?? 0) ? task.updated_ms : clock(),
+          ...(definition.protocol==='hive-evaluation/3' ? {observed_ms:clock()} : {}), attempts: history.success ? models.length : null, provider_retries:retries,
           model_requests: models.flatMap(m => m.request_id ? [m.request_id] : []), issue: task.error });
       }
       return { body: snapshot(read()) };
@@ -149,13 +150,13 @@ export function experimentRoutes(register: ReturnType<typeof createRouter>, { st
     const count = turns.filter(row => row.pair === t.pair && row.arm === t.arm).length;
     const budget = definition.request.budget;
     const input = { prompt, overrides: { soul: profile.soul, identity: profile.identity, skills_enabled: [], model: definition.request.model,
-      evaluation: { input_tokens: Math.floor(budget.input_tokens/count), output_tokens: Math.floor(budget.output_tokens/count),
+      evaluation: { ...(definition.sampling ? {fixed_sampling:true} : {}), input_tokens: Math.floor(budget.input_tokens/count), output_tokens: Math.floor(budget.output_tokens/count),
         seconds: Math.floor(budget.seconds/count) } }, idempotency_key: digest([id,t.seq]) };
     if (prompt.length > 16000) { incomplete('Role inputs exceed the preview prompt limit'); return { body: snapshot(read()) }; }
     const checked = ardentPreviewSubmitSchema.safeParse(input);
     if (!checked.success) throw new ApiError(409,'EVALUATION_UNAVAILABLE','This Studio build needs a Magnus contract for isolated evaluations');
     const status = await magnus.status(profile.agent_ref,context);
-    if (!status.capabilities?.evaluation) throw new ApiError(409,'EVALUATION_UNAVAILABLE','A compatible tool-free evaluation profile is required');
+    if ((status.capabilities?.evaluation ?? 0) < (definition.sampling ? 2 : 1)) throw new ApiError(409,'EVALUATION_UNAVAILABLE','A compatible tool-free evaluation profile is required');
     store.db.prepare('UPDATE experiment_turns SET started_ms=COALESCE(started_ms,?) WHERE experiment_id=? AND seq=?').run(clock(),id,t.seq);
     try {
       // Parallel clients and retries after a lost reply submit the same body under the same remote idempotency key.
