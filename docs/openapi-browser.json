@@ -11645,6 +11645,15 @@
             "type": "string",
             "pattern": "^[A-Za-z0-9._-]{1,128}$"
           },
+          "profile": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          },
+          "api_port": {
+            "type": "integer",
+            "minimum": 1024,
+            "maximum": 65535
+          },
           "bindings": {
             "$ref": "#/components/schemas/AgentDefinitionBindings"
           },
@@ -11671,6 +11680,10 @@
           },
           "preflight": {
             "$ref": "#/components/schemas/AgentDefinitionPreflight"
+          },
+          "review_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
           }
         },
         "required": [
@@ -11692,6 +11705,15 @@
           "profile": {
             "type": "string",
             "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          },
+          "review_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "experiment_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
           "bindings": {
             "$ref": "#/components/schemas/AgentDefinitionBindings"
@@ -13099,6 +13121,9 @@
       "ImportDefinitionRequestInput": {
         "type": "object",
         "properties": {
+          "retain_portable_definition": {
+            "type": "boolean"
+          },
           "definition": {},
           "template_id": {
             "$ref": "#/components/schemas/TemplateId"

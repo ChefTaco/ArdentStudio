@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { ardentPreviewSubmitSchema } from '@hivemagnus/magnus-contracts/ardent-service';
 import { MagnusError } from '../../clients/magnus.js';
 import { Definition, Turn, TurnResult, digest, promptFor, report, revisionFor, schedule } from '../../evaluations/experiment.js';
-import { buildTemplateDefinition } from '../../templates/definition.js';
+import { effectiveTemplateDefinition } from '../../templates/definition.js';
 import { evaluationCaseInputSchema, experimentRequestSchema } from '../../shared/browser.js';
 import { actorOf, requireActive, requireProject, type AppDeps } from '../deps.js';
 import { ApiError, notFound } from '../errors.js';
@@ -33,7 +33,7 @@ export function experimentRoutes(register: ReturnType<typeof createRouter>, { st
     if (!version || version.kind !== 'agent') throw notFound('Agent template version');
     const source = store.tasks.get(spec.source_task_id);
     if (source?.project_id !== projectId || !source.ardent.agent_ref) throw notFound('Project agent task');
-    const { definition, omitted } = await buildTemplateDefinition(version);
+    const { definition, omitted } = await effectiveTemplateDefinition(store,version);
     return { template_id: spec.template_id, version: spec.version, definition_sha256: definition.sha256,
       agent_ref: source.ardent.agent_ref, soul: definition.persona.soul_md, identity: definition.persona.identity_md, omitted };
   }

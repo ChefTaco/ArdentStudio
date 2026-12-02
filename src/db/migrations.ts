@@ -785,4 +785,14 @@ CREATE TABLE experiment_turns (
 );
 `,
   },
+  {
+    id: 16, name: 'reviewed_portable_definitions',
+    sql: `CREATE TABLE reviewed_portable_definitions (
+      template_id TEXT NOT NULL, version INTEGER NOT NULL, sealed_json TEXT NOT NULL,
+      PRIMARY KEY(template_id,version),
+      FOREIGN KEY(template_id,version) REFERENCES agent_template_versions(template_id,version)
+    );
+    CREATE TRIGGER reviewed_portable_definitions_immutable BEFORE UPDATE ON reviewed_portable_definitions
+      BEGIN SELECT RAISE(ABORT, 'reviewed definition is immutable'); END;`,
+  },
 ];

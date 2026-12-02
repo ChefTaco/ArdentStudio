@@ -1846,6 +1846,7 @@ export const buildDefinitionRequestSchema = z.object({}).strict();
 export const buildDefinitionResponseSchema = z.object({ definition: agentDefinitionSchema, omitted: z.array(definitionOmissionSchema) });
 // POST /templates/import-definition
 export const importDefinitionRequestSchema = z.object({
+  retain_portable_definition: z.boolean().optional(),
   /** Checked by the route: schema, both digests and the credential guard (422). */
   definition: z.unknown(),
   /** Add the version to this agent template. Omitted: the definition's source_template when it is here, else a new template. */
@@ -1871,6 +1872,8 @@ export const reviewedLucentSchema=z.object({
 export const definitionDeployCheckRequestSchema = z.object({
   lucent:reviewedLucentSchema.optional(),
   node_id: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/),
+  profile: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
+  api_port: z.number().int().min(1024).max(65535).optional(),
   bindings: agentDefinitionBindingsSchema.optional(),
   /**
    * The Emberpath client key the install will deliver, so Magnus can check it against Emberpath. Without it, a
@@ -1882,12 +1885,15 @@ export const definitionDeployCheckResponseSchema = z.object({
   definition: sourceDefinitionSchema,
   omitted: z.array(definitionOmissionSchema),
   preflight: agentDefinitionPreflightSchema,
+  review_sha256: definitionDigest.optional(),
 });
 // POST /templates/{templateId}/versions/{version}/deploy
 export const definitionDeployRequestSchema = z.object({
   lucent:reviewedLucentSchema.optional(),
   node_id: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/),
   profile: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+  review_sha256: definitionDigest.optional(),
+  experiment_id: z.uuid().optional(),
   bindings: agentDefinitionBindingsSchema,
   api_port: z.number().int().min(1024).max(65535).optional(),
   /**

@@ -26,6 +26,14 @@ if (command === 'version' || command === '--version') {
     process.stderr.write(`Backup failed: ${error instanceof BackupError ? error.message : error instanceof Error ? error.message : 'unknown error'}\n`);
     process.exit(1);
   });
+} else if (command === 'definition') {
+  try {
+    const { definitionCommand } = await import('./templates/definition-cli.js');
+    process.stdout.write(JSON.stringify(await definitionCommand(process.argv.slice(3)), null, 2) + '\n');
+  } catch (error) {
+    process.stderr.write((error instanceof Error ? error.message : 'Definition command failed') + '\n');
+    process.exitCode = 1;
+  }
 } else if (command === 'serve') {
   let config;
   try {
@@ -51,6 +59,6 @@ if (command === 'version' || command === '--version') {
   process.on('SIGTERM', () => onSignal('SIGTERM'));
   process.on('SIGINT', () => onSignal('SIGINT'));
 } else {
-  process.stderr.write('usage: ardent-studio [serve | env | version | backup <dir>]\n');
+  process.stderr.write('usage: ardent-studio [serve | env | version | backup <dir> | definition verify|seal|smoke FILE [PROMPT_FILE]]\n');
   process.exit(64);
 }
