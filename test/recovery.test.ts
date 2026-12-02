@@ -1,3 +1,4 @@
+import { ardentPreviewSubmitSchema } from '@hivemagnus/magnus-contracts/ardent-service';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createProject, createTestContext, json, publishTeam, waitFor, type TestContext } from './helpers.js';
 
@@ -25,6 +26,32 @@ const task = (id: string) => ctx.store.tasks.get(id)!;
 const events = (projectId: string, type: string) => ctx.store.events.after(projectId, 0).filter(event => event.type === type).map(event => event.payload);
 const replies = (taskId: string) => ctx.store.room.messages(ctx.store.tasks.get(taskId)!.conversation_id!).filter(message => message.links.task_id === taskId && message.kind !== 'system');
 const result = (summary: string) => JSON.stringify({ outcome: 'completed', summary });
+
+describe('comparison variations', () => {
+  it('binds the fork and its result to its originating Studio task and deduplicates a retry', async () => {
+    const { team } = await room();
+    const parent = await turn(team.id);
+    ctx.magnus.finish(parent.ardentId, { state: 'completed', result: result('Original brief') });
+    const path = `/tasks/${parent.taskId}/variations`;
+    const body = { source_attempt: parent.ardentId, change: 'Revise the order.' };
+    const first = await ctx.call('POST', path, { body, key: 'variation-first' });
+    if (!ardentPreviewSubmitSchema.safeParse({ prompt: body.change, overrides: { variation_of: parent.ardentId } }).success) {
+      expect(first.status).toBe(409);
+      expect((await json(first)).error.code).toBe('VARIATION_UNAVAILABLE');
+      expect((await json(await ctx.call('GET', path))).variations).toEqual([]);
+      return;
+    }
+    expect(first.status).toBe(201);
+    const saved = await json(first);
+    expect((await json(await ctx.call('POST', path, { body, key: 'variation-first' }))).variation_id).toBe(saved.variation_id);
+    expect((await json(await ctx.call('GET', path))).variations).toHaveLength(1);
+    expect((await ctx.call('GET', `${path}/${saved.variation_id}`)).status).toBe(200);
+    const other = await turn(team.id, 'Independent task.');
+    const otherPath = `/tasks/${other.taskId}/variations`;
+    expect((await ctx.call('GET', `${otherPath}/${saved.variation_id}`)).status).toBe(404);
+    expect((await ctx.call('POST', otherPath, { body })).status).toBe(409);
+  });
+});
 
 describe('task recovery', () => {
   it('holds an interrupted run as unknown with its actions, and mark_not_applied continues it to one completion message', async () => {

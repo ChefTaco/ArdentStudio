@@ -673,3 +673,9 @@ Each record (`hiveAuditRecordSchema` in `src/shared/browser.ts`, the suite-wide 
 | `details` | Flat scalars, redacted with the suite log redaction, at most 4 KB, strings at most 512 characters. Lists of values are joined with commas, other lists become `<key>_count`, nested objects are dropped |
 
 Permissions: see [Oathweave](OATHWEAVE.md#audit-export).
+
+### Comparison variations
+
+Open a settled Ardent attempt in a project task and send a change to `POST /tasks/{taskId}/variations` with the usual idempotency key. The body contains `source_attempt` (the Ardent task UUID belonging to this Studio task) and `change`. The runtime creates a separate text-only preview with no callable tools or live memory. A compatible Magnus contract and a profile advertising `task_variation` are required. An unsupported combination reports unavailability.
+
+`GET /tasks/{taskId}/variations` lists the newest 100 comparisons. `GET /tasks/{taskId}/variations/{variationId}` reads the recorded child's status and answer. Studio resolves the agent from the project task and checks project access before resolving the child. A variation ID from a different task cannot be used to read its results.

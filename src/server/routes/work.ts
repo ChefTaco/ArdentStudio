@@ -1,5 +1,7 @@
 // Decisions and the Studio task mirror. Agents only propose decisions; pinning is a person's act.
-import type { z } from 'zod';
+import { ardentPreviewSubmitSchema } from '@hivemagnus/magnus-contracts/ardent-service';
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
 import { ConductorError, publicTask } from '../../conductor/conductor.js';
 import { taskLineage } from '../../conductor/lineage.js';
 import { TERMINAL_TASK_STATES, type StudioTask } from '../../db/repos/tasks.js';
@@ -7,7 +9,7 @@ import type { Store } from '../../db/store.js';
 import {
   decisionIdSchema, taskIdSchema,
   type createDecisionRequestSchema, type createTaskRequestSchema, type listTasksQuerySchema, type reassignTaskRequestSchema, type supersedeDecisionRequestSchema,
-  type taskRecoveryRequestSchema,
+  type taskRecoveryRequestSchema, variationRequestSchema, variationSchema,
 } from '../../shared/browser.js';
 import { actorOf, requireActive, requireProject, type AppDeps } from '../deps.js';
 import { ApiError, notFound } from '../errors.js';
@@ -119,6 +121,46 @@ export function workRoutes(register: ReturnType<typeof createRouter>, deps: AppD
   register('POST', '/tasks/{taskId}/cancel', control('cancel'));
 
   // ── Recovery and lineage (Ardent 3.2.0 through Magnus 3.3.0) ──
+
+  register('POST', '/tasks/{taskId}/variations', async (_c, { params, principal, body, idempotencyKey }) => {
+    const task = requireTask(store, params.taskId);
+    requireActive(requireProject(store, task.project_id));
+    const actor = actorOf(principal);
+    const input = variationRequestSchema.parse(body);
+    if (!task.ardent.agent_ref || ![task.ardent.task_id, ...task.ardent_attempts].includes(input.source_attempt))
+      throw new ApiError(409, 'ATTEMPT_UNAVAILABLE', 'Choose an execution attempt recorded on this project task');
+    const key = createHash('sha256').update(JSON.stringify([actor.userId, task.id, idempotencyKey])).digest('hex');
+    // The node and runtime each reject an unsupported override. Never fall back to a normal preview.
+    const request = ardentPreviewSubmitSchema.safeParse({ prompt: input.change, overrides: { variation_of: input.source_attempt }, idempotency_key: key });
+    if (!request.success) throw new ApiError(409, 'VARIATION_UNAVAILABLE', 'This Studio build needs the Magnus contract for task variations');
+    const context = { actingSubject: actor.subject };
+    const profile = await deps.magnus.status(task.ardent.agent_ref, context);
+    if (!profile.capabilities?.task_variation) throw new ApiError(409, 'VARIATION_UNAVAILABLE', 'This profile does not support text-only comparison forks');
+    const accepted = await deps.magnus.submitPreview(task.ardent.agent_ref, request.data, context);
+    const record = store.tx(() => {
+      const saved = store.db.prepare(`INSERT INTO task_variations
+        (task_id, variation_id, agent_ref, source_attempt, change_text, created_at) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT (task_id, variation_id) DO NOTHING`).run(task.id, accepted.task_id, task.ardent.agent_ref, input.source_attempt, input.change, store.clock.now().toISOString());
+      if (saved.changes) store.record(actor, 'task.variation', { type: 'task', id: task.id }, { variation_id: accepted.task_id, source_attempt: input.source_attempt }, idempotencyKey);
+      return variationSchema.parse(store.db.prepare('SELECT * FROM task_variations WHERE task_id = ? AND variation_id = ?').get(task.id, accepted.task_id));
+    });
+    return { status: 201, body: record };
+  });
+
+  register('GET', '/tasks/{taskId}/variations', (_c, { params }) => {
+    const task = requireTask(store, params.taskId);
+    const rows = store.db.prepare('SELECT * FROM task_variations WHERE task_id = ? ORDER BY created_at DESC, variation_id DESC LIMIT 100').all(task.id);
+    return { body: { variations: z.array(variationSchema).parse(rows) } };
+  });
+
+  register('GET', '/tasks/{taskId}/variations/{variationId}', async (_c, { params, principal }) => {
+    const task = requireTask(store, params.taskId);
+    const row = store.db.prepare('SELECT agent_ref FROM task_variations WHERE task_id = ? AND variation_id = ?').get(task.id, params.variationId ?? '');
+    if (!row) throw notFound('Variation');
+    const ref = z.object({ agent_ref: z.string() }).parse(row).agent_ref;
+    const result = await deps.magnus.task(ref, params.variationId!, { actingSubject: actorOf(principal).subject });
+    return { body: { state: result.state, result: result.result, error: result.error } };
+  });
 
   register('GET', '/tasks/{taskId}/recovery', async (_c, { params }) => {
     const answer = await conductor.recovery(requireTask(store, params.taskId));

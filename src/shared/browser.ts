@@ -1045,6 +1045,15 @@ export const lineageTaskSchema = z.object({ task_id: taskIdSchema, ref: z.string
  * relationships. ardent: each Ardent attempt's lineage as the profile records it (current last), or null
  * with ardent_unavailable when the agent cannot answer. emberpath: the filter for provider traces.
  */
+export const variationRequestSchema = z.object({
+  change: z.string().trim().min(1).max(4000), source_attempt: z.string().guid()
+}).strict();
+export const variationSchema = z.object({
+  variation_id: z.string().guid(), source_attempt: z.string().guid(), change_text: z.string(), created_at: z.string()
+});
+export const variationsResponseSchema = z.object({ variations: z.array(variationSchema) });
+export const variationResultSchema = z.object({ state: z.string(), result: z.string().nullable(), error: z.string().nullable() });
+
 export const taskLineageResponseSchema = z.object({
   task_id: taskIdSchema,
   studio: z.object({
@@ -2129,6 +2138,9 @@ export const ardentStudioBrowserRoutes: readonly ArdentStudioBrowserRoute[] = [
   { method: 'POST', path: '/tasks/{taskId}/cancel', response: taskResponseSchema, permissions: WRITE, idempotent: true },
   { method: 'GET', path: '/tasks/{taskId}/recovery', response: taskRecoveryResponseSchema, permissions: READ, idempotent: false, note: 'The task\'s Ardent recovery, read now through Magnus when the agent supports it (profile recovery >= 1, Magnus 3.3.0), else as last recorded with unavailable saying why (RECOVERY_UNSUPPORTED, MAGNUS_UNAVAILABLE, NOT_STARTED). A continuation decided elsewhere is followed by this read.' },
   { method: 'POST', path: '/tasks/{taskId}/recovery', requestBody: 'json', request: taskRecoveryRequestSchema, response: taskRecoveryDecisionResponseSchema, permissions: WRITE, idempotent: true, note: 'Sends a person\'s decision on a task Ardent holds awaiting_decision through Magnus (task-recovery). mark_applied, mark_not_applied and retry_with_new_deadline continue the work in an Ardent continuation task that the same Studio task follows (state running, ardent.attempts gains the old id); abandon ends the task as unknown. 409 RECOVERY_UNAVAILABLE when the task is not held, 409 RECOVERY_UNSUPPORTED (details capability, required_level, level, installed_version) when the agent cannot take decisions, 409 ARDENT_CONFLICT when Ardent refuses this action now, 422 INVALID_INPUT, 409 AGENT_UPGRADE_REQUIRED, 503 MAGNUS_UNAVAILABLE.' },
+  { method: 'POST', path: '/tasks/{taskId}/variations', requestBody: 'json', request: variationRequestSchema, response: variationSchema, permissions: WRITE, idempotent: true, successStatus: 201 },
+  { method: 'GET', path: '/tasks/{taskId}/variations', response: variationsResponseSchema, permissions: READ, idempotent: false },
+  { method: 'GET', path: '/tasks/{taskId}/variations/{variationId}', response: variationResultSchema, permissions: READ, idempotent: false },
   { method: 'GET', path: '/tasks/{taskId}/lineage', response: taskLineageResponseSchema, permissions: READ, idempotent: false, note: 'Studio relationships of the task, the Ardent lineage of each of its Ardent attempts (profile lineage >= 1; otherwise ardent is null and ardent_unavailable says why) and the Emberpath trace filter. Attribution only.' },
   { method: 'POST', path: '/tasks/{taskId}/reassign', requestBody: 'json', request: reassignTaskRequestSchema, response: taskResponseSchema, permissions: WRITE, idempotent: true, successStatus: 201, note: 'Cancels the task when it is still active and creates the same work for another role, with reassigned_from.' },
 

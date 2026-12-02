@@ -742,4 +742,19 @@ CREATE TABLE knowledge_retirements (
 CREATE INDEX knowledge_retirements_due ON knowledge_retirements (next_attempt_at);
 `,
   },
+  {
+    id: 13,
+    name: 'task_variations',
+    sql: `
+CREATE TABLE task_variations (
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  variation_id TEXT NOT NULL,
+  agent_ref TEXT NOT NULL,
+  source_attempt TEXT NOT NULL,
+  change_text TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (task_id, variation_id)
+);
+`,
+  },
 ];

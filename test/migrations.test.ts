@@ -120,7 +120,7 @@ describe('migrations', () => {
     db.exec(`INSERT INTO projects (id, name, status, created_by, hivemem_workspace_id, created_at, updated_at)
       VALUES ('prj_old', 'Old', 'archived', 'operator', 'ardentstudio-prj_old', '2026-01-01', '2026-01-01');`);
     const before = db.prepare("SELECT * FROM projects WHERE id = 'prj_old'").get() as Record<string, unknown>;
-    expect(migrate(db).at(-1)).toBe(12);
+    expect(migrate(db, MIGRATIONS.filter(item => item.id <= 12)).at(-1)).toBe(12);
     expect(db.prepare("SELECT * FROM projects WHERE id = 'prj_old'").get()).toEqual({ ...before, members_mode: 'everyone', members_revision: 0 });
     expect(db.prepare('SELECT COUNT(*) AS count FROM project_members').get()).toEqual({ count: 0 });
     expect(db.prepare('SELECT COUNT(*) AS count FROM knowledge_retirements').get()).toEqual({ count: 0 });
