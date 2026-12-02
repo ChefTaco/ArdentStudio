@@ -44,6 +44,25 @@ function hub(coordinator: string, others: string[]): Relationship[] {
 
 export const TEAM_SEEDS: readonly TeamSeed[] = [
   {
+    slug: 'upgrade-brief-review', name: 'Upgrade Brief Review', category: 'operations',
+    purpose: 'Compare a solo producer with a producer and reviewer using the same source packet and grading rubric.',
+    examples: ['Cited release brief', 'Measure time, tokens and defects', 'Starter: https://github.com/ChefTaco/Ardent/tree/15e300fc00cea4795f30e03444214a3d7e69cb15/client/examples/upgrade-brief'],
+    stages: ['create', 'review', 'revise', 'deliver'],
+    roles: [
+      { key: 'brief_producer', name: 'Brief Producer', coordinator: true, stage: 'create',
+        responsibilities: 'Write a usable upgrade brief from the supplied release notes and amendment.',
+        instructions: 'Use exact service and command names. Cite the instruction that establishes each decision. Follow the requested output format.',
+        contributions: ['Initial and revised brief'], deliverables: ['Upgrade brief'], soul: 'You write precise, source-grounded operating instructions.',
+        examples: ['Resolve conflicting release notes'], outputs: ['Cited upgrade brief'], avatar: { preset: 'silhouette-a', accent: 'blue', emblem: 'quill' } },
+      { key: 'brief_reviewer', name: 'Brief Reviewer', stage: 'review',
+        responsibilities: 'Check the draft against the original packet and identify concrete defects.',
+        instructions: 'Quote the affected field, name the supporting passage and describe the smallest correction. Report a clean draft when warranted.',
+        contributions: ['Independent review'], deliverables: ['Review comments'], soul: 'You are a careful reviewer who respects correct work.',
+        examples: ['Check an amended prerequisite'], outputs: ['Passage-specific findings'], avatar: { preset: 'silhouette-b', accent: 'green', emblem: 'compass' } }
+    ],
+    relationships: hub('brief_producer', ['brief_reviewer'])
+  },
+  {
     slug: 'research-team',
     name: 'Research Team',
     category: 'research',

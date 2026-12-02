@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+- Add immutable redacted evaluation cases, matched agent-revision and reviewer comparisons, and an upgrade-brief team template.
+
 - Store comparison forks on their originating project task and relay their read-only results through Magnus.
 
 ## Unreleased

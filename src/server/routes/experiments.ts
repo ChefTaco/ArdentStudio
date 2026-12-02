@@ -1,0 +1,132 @@
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { ardentPreviewSubmitSchema } from '@hivemagnus/magnus-contracts/ardent-service';
+import { MagnusError } from '../../clients/magnus.js';
+import { Definition, Turn, TurnResult, digest, promptFor, report, revisionFor, schedule } from '../../evaluations/experiment.js';
+import { buildTemplateDefinition } from '../../templates/definition.js';
+import { evaluationCaseInputSchema, experimentRequestSchema } from '../../shared/browser.js';
+import { actorOf, requireActive, requireProject, type AppDeps } from '../deps.js';
+import { ApiError, notFound } from '../errors.js';
+import type { createRouter } from '../routing.js';
+
+const stored = z.object({ id: z.string(), project_id: z.string(), created_by: z.string(), definition: z.string(), sha256: z.string() });
+const attempts = z.object({ model_attempts: z.array(z.object({ request_id: z.string().nullable(), started_ms: z.number(),
+  usage: z.object({ promptTokens: z.number().int().nonnegative(), completionTokens: z.number().int().nonnegative() }).nullish().catch(null) })) });
+type Request = z.infer<typeof experimentRequestSchema>;
+
+export function experimentRoutes(register: ReturnType<typeof createRouter>, { store, magnus }: AppDeps): void {
+  const load = (project: string, id: string) => {
+    const row = store.db.prepare('SELECT * FROM project_experiments WHERE project_id=? AND id=?').get(project, id);
+    if (!row) throw notFound('Project experiment');
+    const experiment = stored.parse(row);
+    const definition = Definition.parse(JSON.parse(experiment.definition));
+    const turns = z.array(Turn).parse(store.db.prepare('SELECT * FROM experiment_turns WHERE experiment_id=? ORDER BY seq').all(id));
+    return { experiment, definition, turns };
+  };
+  const snapshot = ({ experiment, definition, turns }: ReturnType<typeof load>) => ({
+    id: experiment.id, sha256: experiment.sha256, state: turns.every(t => t.result) ? 'finished' : turns.some(t => t.started_ms !== null) ? 'running' : 'ready',
+    report: report(definition, turns)
+  });
+
+  async function freeze(projectId: string, spec: Request['baseline']) {
+    const version = store.templates.version(spec.template_id, spec.version);
+    if (!version || version.kind !== 'agent') throw notFound('Agent template version');
+    const source = store.tasks.get(spec.source_task_id);
+    if (source?.project_id !== projectId || !source.ardent.agent_ref) throw notFound('Project agent task');
+    const { definition, omitted } = await buildTemplateDefinition(version);
+    return { template_id: spec.template_id, version: spec.version, definition_sha256: definition.sha256,
+      agent_ref: source.ardent.agent_ref, soul: definition.persona.soul_md, identity: definition.persona.identity_md, omitted };
+  }
+
+  register('POST', '/projects/{projectId}/experiments', async (_c, { params, body, principal, idempotencyKey }) => {
+    const project = requireActive(requireProject(store, params.projectId));
+    const actor = actorOf(principal);
+    const request = experimentRequestSchema.parse(body);
+    const cases = request.cases.map(sha256 => {
+      const row = store.db.prepare('SELECT payload,created_at FROM evaluation_cases WHERE project_id=? AND sha256=?').get(project.id, sha256);
+      if (!row) throw notFound('Evaluation case');
+      const saved = z.object({ payload: z.string(), created_at: z.string() }).parse(row);
+      return { ...evaluationCaseInputSchema.parse(JSON.parse(saved.payload)), created_at: saved.created_at, sha256 };
+    });
+    const [baseline, candidate] = await Promise.all([freeze(project.id, request.baseline), freeze(project.id, request.candidate)]);
+    const definition = Definition.parse({ protocol: 'hive-evaluation/2', request, baseline, candidate, cases });
+    const id = randomUUID();
+    store.tx(() => {
+      store.db.prepare('INSERT INTO project_experiments VALUES (?,?,?,?,?,?)').run(id, project.id, digest(definition), JSON.stringify(definition), actor.userId, store.clock.now().toISOString());
+      const add = store.db.prepare('INSERT INTO experiment_turns (experiment_id, seq,case_sha256,pair,arm,role) VALUES (?,?,?,?,?,?)');
+      for (const t of schedule(definition)) add.run(id,t.seq,t.case_sha256,t.pair,t.arm,t.role);
+      store.record(actor, 'experiment.create', { type: 'project', id: project.id }, { experiment_id: id }, idempotencyKey);
+    });
+    return { status: 201, body: snapshot(load(project.id, id)) };
+  });
+  register('GET', '/projects/{projectId}/experiments', (_c, { params }) => {
+    const project = requireProject(store, params.projectId);
+    const experiments = store.db.prepare(`SELECT e.id,e.created_at,CASE WHEN NOT EXISTS
+      (SELECT 1 FROM experiment_turns t WHERE t.experiment_id=e.id AND t.result IS NULL) THEN 'finished'
+      WHEN EXISTS (SELECT 1 FROM experiment_turns t WHERE t.experiment_id=e.id AND t.started_ms IS NOT NULL) THEN 'running' ELSE 'ready' END AS state
+      FROM project_experiments e WHERE e.project_id=? ORDER BY e.created_at DESC,e.id DESC LIMIT 100`).all(project.id);
+    return { body: { experiments } };
+  });
+  register('GET', '/projects/{projectId}/experiments/{experimentId}', (_c, { params }) => ({
+    body: snapshot(load(requireProject(store, params.projectId).id, params.experimentId ?? ''))
+  }));
+  register('POST', '/projects/{projectId}/experiments/{experimentId}/advance', async (_c, { params, principal }) => {
+    const project = requireActive(requireProject(store, params.projectId));
+    const id = params.experimentId ?? '';
+    const actor = actorOf(principal);
+    const read = () => load(project.id, id);
+    const { experiment, definition, turns } = read();
+    if (experiment.created_by !== actor.userId) throw new ApiError(403, 'EXPERIMENT_OWNER_REQUIRED', 'Only the person who started the experiment can advance it');
+    const t = turns.find(t => !t.result);
+    if (!t) return { body: snapshot(read()) };
+    const clock = () => store.clock.now().getTime();
+    const finish = (result: z.infer<typeof TurnResult>) => {
+      store.db.prepare('UPDATE experiment_turns SET result=? WHERE experiment_id=? AND seq=? AND result IS NULL').run(JSON.stringify(result),id,t.seq);
+    };
+    const incomplete = (issue: string) => finish({ state: 'incomplete', answer: null, input_tokens: null, output_tokens: null,
+      queue_ms: null, runtime_ms: null, finished_ms: clock(), attempts: null, model_requests: [], issue });
+    const profile = revisionFor(definition, t);
+    const context = { actingSubject: actor.subject };
+    if (t.ardent_id) {
+      const task = await magnus.task(profile.agent_ref, t.ardent_id, context);
+      if (task.state !== 'running' && task.state !== 'queued') {
+        const history = attempts.safeParse(await magnus.taskLineage(profile.agent_ref, task.id, context));
+        const models = history.data?.model_attempts ?? [];
+        const metered = models.length > 0 && models.every(m => m.usage);
+        const queued = models[0] ? Math.max(0,models[0].started_ms-task.created_ms) : null;
+        finish({ state: task.state, answer: task.result, input_tokens: metered ? models.reduce((s,m) => s + m.usage!.promptTokens,0) : null,
+          output_tokens: metered ? models.reduce((s,m) => s + m.usage!.completionTokens,0) : null,
+          queue_ms: queued, runtime_ms: Math.max(0,task.updated_ms-task.created_ms), finished_ms: clock(), attempts: models.length,
+          model_requests: models.flatMap(m => m.request_id ? [m.request_id] : []), issue: task.error });
+      }
+      return { body: snapshot(read()) };
+    }
+    const previous = turns.filter(row => row.pair === t.pair && row.arm === t.arm && row.seq < t.seq);
+    const prompt = promptFor(definition,t,previous);
+    if (!prompt || previous.some(row => row.result?.state !== 'completed')) {
+      incomplete('Required earlier turn did not produce a completed answer');
+      return { body: snapshot(read()) };
+    }
+    // Each arm has the same total ceilings; divide B's allowance among its three calls.
+    const count = turns.filter(row => row.pair === t.pair && row.arm === t.arm).length;
+    const budget = definition.request.budget;
+    const input = { prompt, overrides: { soul: profile.soul, identity: profile.identity, skills_enabled: [], model: definition.request.model,
+      evaluation: { input_tokens: Math.floor(budget.input_tokens/count), output_tokens: Math.floor(budget.output_tokens/count),
+        seconds: Math.floor(budget.seconds/count) } }, idempotency_key: digest([id,t.seq]) };
+    if (prompt.length > 16000) { incomplete('Role inputs exceed the preview prompt limit'); return { body: snapshot(read()) }; }
+    const checked = ardentPreviewSubmitSchema.safeParse(input);
+    if (!checked.success) throw new ApiError(409,'EVALUATION_UNAVAILABLE','This Studio build needs a Magnus contract for isolated evaluations');
+    const status = await magnus.status(profile.agent_ref,context);
+    if (!status.capabilities?.evaluation) throw new ApiError(409,'EVALUATION_UNAVAILABLE','A compatible tool-free evaluation profile is required');
+    store.db.prepare('UPDATE experiment_turns SET started_ms=COALESCE(started_ms,?) WHERE experiment_id=? AND seq=?').run(clock(),id,t.seq);
+    try {
+      // Parallel clients and retries after a lost reply submit the same body under the same remote idempotency key.
+      const accepted = await magnus.submitPreview(profile.agent_ref, checked.data, context);
+      store.db.prepare('UPDATE experiment_turns SET ardent_id=COALESCE(ardent_id,?) WHERE experiment_id=? AND seq=?').run(accepted.task_id,id,t.seq);
+    } catch (error) {
+      if (error instanceof MagnusError && [400,403,409,422].includes(error.status)) throw new ApiError(409,'EVALUATION_REFUSED','Magnus refused this evaluation. Check profile capabilities and permissions.');
+      throw error;
+    }
+    return { body: snapshot(read()) };
+  });
+}

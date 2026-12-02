@@ -757,4 +757,32 @@ CREATE TABLE task_variations (
 );
 `,
   },
+  {
+    id: 14,
+    name: 'project_evaluation_cases',
+    sql: `
+CREATE TABLE evaluation_cases (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  sha256 TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (project_id, sha256)
+);
+`,
+  },
+  {
+    id: 15, name: 'matched_agent_experiments',
+    sql: `
+CREATE TABLE project_experiments (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  sha256 TEXT NOT NULL, definition TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX project_experiments_project ON project_experiments(project_id, created_at);
+CREATE TABLE experiment_turns (
+  experiment_id TEXT NOT NULL REFERENCES project_experiments(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL, case_sha256 TEXT NOT NULL, pair INTEGER NOT NULL, arm TEXT NOT NULL,
+  role TEXT NOT NULL, started_ms INTEGER, ardent_id TEXT, result TEXT, PRIMARY KEY (experiment_id, seq)
+);
+`,
+  },
 ];

@@ -19,6 +19,8 @@ import { roomRoutes } from './routes/room.js';
 import { streamRoutes } from './routes/stream.js';
 import { teamRoutes } from './routes/team.js';
 import { templateRoutes } from './routes/templates.js';
+import { evaluationRoutes } from './routes/evaluations.js';
+import { experimentRoutes } from './routes/experiments.js';
 import { workRoutes } from './routes/work.js';
 import { workflowRoutes } from './routes/workflows.js';
 
@@ -47,6 +49,8 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
   agentStudioRoutes(register, deps);
   roomRoutes(register, deps);
   workRoutes(register, deps);
+  evaluationRoutes(register, deps);
+  experimentRoutes(register, deps);
   workflowRoutes(register, deps);
   reviewRoutes(register, deps);
   auditRoutes(register, deps);

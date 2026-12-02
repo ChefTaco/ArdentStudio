@@ -1,0 +1,38 @@
+import { describe, expect, it } from 'vitest';
+import { grades, promptFor, report, schedule, type Definition, type Turn } from '../src/evaluations/experiment.js';
+
+const digest = 'a'.repeat(64);
+const sample: Definition['cases'][number] = { sha256: digest, created_at: '2026-01-01', title: 'Preflight', input: 'Summarize the packet',
+  checks: [{ kind: 'json_field', field: 'preflight', label: 'Required command', expected: 'hidden-gold-command' }], source_task_id: 'tsk_parent' };
+const template = { template_id: 'tpl_example', version: 1, source_task_id: 'tsk_parent' };
+const revision = { ...template, definition_sha256: digest, agent_ref: 'node~profile', soul: 'Careful', identity: 'Analyst', omitted: [] };
+const def: Definition = { protocol: 'hive-evaluation/2', request: { purpose: 'compare_reviewer', cases: [digest], baseline: template, candidate: template, model: 'fixture', repeats: 2,
+  budget: { input_tokens: 3000, output_tokens: 300, seconds: 120 } }, baseline: revision, candidate: revision, cases: [sample] };
+const turns = (): Turn[] => schedule(def).map(row => ({ ...row, ardent_id: null, started_ms: row.seq * 1000, result: null }));
+
+describe('matched workflow evaluations', () => {
+  it('counterbalances the arms and keeps reference answers out of each model request', () => {
+    const rows = turns();
+    expect(rows.map(r => r.arm[0] + r.role)).toEqual(['bproduce','cproduce','creview','crevise','cproduce','creview','crevise','bproduce']);
+    expect(promptFor(def,rows[0]!,[])).toBe(sample.input);
+    expect(promptFor(def,rows[2]!,[])).toBeNull();
+    expect(promptFor(def,rows[0]!,[])).not.toContain('hidden-gold-command');
+  });
+  it('scores final defects, accounts for all role calls, and preserves missing meters and incomplete pairs', () => {
+    const rows = turns();
+    for (const t of rows.slice(0,4)) t.result = { state: 'completed', answer: t.role === 'revise' ? '{"preflight":"hidden-gold-command"}' : '{}',
+      finished_ms: t.started_ms! + 100, runtime_ms: 100, queue_ms: 2, attempts: 1, model_requests: [], issue: null,
+      input_tokens: 20, output_tokens: t.role === 'review' ? null : 5 };
+    const results = report(def, rows);
+    expect(results.pairs[0]?.candidate).toMatchObject({ corrected: ['Required command'], defects: 0, input_tokens: 60, output_tokens: null });
+    expect(results.pairs[0]?.delta.defects).toBe(-1);
+    expect(results.coverage).toMatchObject({ planned: 2, fully_scored: 1 });
+    expect(results.conclusion).toBe('inconclusive');
+    expect(grades({ ...sample, checks: [{ kind: 'human', label: 'Readable', criterion: 'Actionable' }] },'answer')[0]?.passed).toBeNull();
+  });
+  it('does not award inherited JSON properties or score malformed output', () => {
+    expect(grades(sample, 'broken')).toEqual([{ label: 'Required command', passed: null }, { label: 'Bare JSON object', passed: false }]);
+    expect(grades(sample, '```json\n{"preflight":"hidden-gold-command"}\n```')).toEqual([{ label: 'Required command', passed: true }, { label: 'Bare JSON object', passed: false }]);
+    expect(grades(sample, '{}')[0]?.passed).toBe(false);
+  });
+});

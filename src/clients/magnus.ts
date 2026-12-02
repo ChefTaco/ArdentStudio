@@ -220,7 +220,7 @@ export interface ArtifactContent {
   mime: string | undefined;
 }
 export const ardentStatusSchema = z.object({ version: z.string(), profile: z.string(), backend: z.string(), tasks: z.number().int(),
-  capabilities: z.object({ task_variation: z.number().int().optional(), extensions: z.record(z.string(), z.number().int().positive()).optional() }).optional() });
+  capabilities: z.object({ task_variation: z.number().int().optional(), evaluation: z.number().int().optional(), extensions: z.record(z.string(), z.number().int().positive()).optional() }).optional() });
 export const ardentMemoryStatusSchema = z.object({
   status: z.enum(['ready', 'degraded']), agent_id: z.string(), workspace_id: z.string(),
   retrieval: z.string().nullable(), storage: z.string().nullable(), reason: z.string().nullable(),

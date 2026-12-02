@@ -679,3 +679,11 @@ Permissions: see [Oathweave](OATHWEAVE.md#audit-export).
 Open a settled Ardent attempt in a project task and send a change to `POST /tasks/{taskId}/variations` with the usual idempotency key. The body contains `source_attempt` (the Ardent task UUID belonging to this Studio task) and `change`. The runtime creates a separate text-only preview with no callable tools or live memory. A compatible Magnus contract and a profile advertising `task_variation` are required. An unsupported combination reports unavailability.
 
 `GET /tasks/{taskId}/variations` lists the newest 100 comparisons. `GET /tasks/{taskId}/variations/{variationId}` reads the recorded child's status and answer. Studio resolves the agent from the project task and checks project access before resolving the child. A variation ID from a different task cannot be used to read its results.
+
+### Project evaluations
+
+Save the redacted input and scoring criteria at `POST /projects/{projectId}/evaluation-cases`. The source task and optional reviewed revision must belong to that project. A new version references the preceding case digest. Cases are immutable and never enter the project's knowledge index. Deterministic checks support exact JSON fields and text inclusion. Human criteria stay pending until reviewed.
+
+Create a matched study at `POST /projects/{projectId}/experiments`. Supply the case digests, two immutable agent template versions with bound project source tasks, model, repeat count and per-arm budgets. Choose revision comparison or solo versus producer–reviewer. The latter uses the same producer on both sides; the candidate supplies the reviewer. Each step is a fresh, tool-free Ardent preview. Template omissions are preserved in the report; this study exercises the frozen persona against a packet and recorded inputs.
+
+The owner advances the study using `POST /projects/{projectId}/experiments/{experimentId}/advance`. A durable step and remote idempotency key allow resumption after disconnects. Project readers can inspect the report with GET. The report includes every answer, model request references, token counts, run times and independent checks. Missing meters stay unknown. Protocol 2 scores a single JSON fence separately from field correctness. The first protocol retains its original scoring rule.

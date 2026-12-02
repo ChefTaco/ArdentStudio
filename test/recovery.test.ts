@@ -27,6 +27,27 @@ const events = (projectId: string, type: string) => ctx.store.events.after(proje
 const replies = (taskId: string) => ctx.store.room.messages(ctx.store.tasks.get(taskId)!.conversation_id!).filter(message => message.links.task_id === taskId && message.kind !== 'system');
 const result = (summary: string) => JSON.stringify({ outcome: 'completed', summary });
 
+describe('project evaluation cases', () => {
+  it('persists only reviewed input, rejects cross-project sources, and deduplicates the same case', async () => {
+    const { project, team } = await room();
+    const parent = await turn(team.id, 'Private original passage for this test');
+    const body = { title: 'Test brief', input: 'Public redacted packet', source_task_id: parent.taskId,
+      checks: [{ kind: 'contains', label: 'Preflight', expected: 'verify-index' }] };
+    const path = `/projects/${project.id}/evaluation-cases`;
+    const created = await json(await ctx.call('POST', path, { body }));
+    expect(created.sha256).toMatch(/^[a-f0-9]{64}$/);
+    expect((await json(await ctx.call('POST', path, { body }))).sha256).toBe(created.sha256);
+    const catalog = await json(await ctx.call('GET', path));
+    expect(catalog.cases).toHaveLength(1);
+    expect(JSON.stringify(catalog)).not.toContain('Private original passage');
+    const foreign = await createProject(ctx);
+    expect((await ctx.call('POST', `/projects/${foreign.id}/evaluation-cases`, { body })).status).toBe(404);
+    const changed = await json(await ctx.call('POST', path, { body: { ...body, parent_sha256: created.sha256, input: 'Second packet' } }));
+    expect(changed.sha256).not.toBe(created.sha256);
+    expect(changed.parent_sha256).toBe(created.sha256);
+  });
+});
+
 describe('comparison variations', () => {
   it('binds the fork and its result to its originating Studio task and deduplicates a retry', async () => {
     const { team } = await room();
