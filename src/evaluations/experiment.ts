@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '@hivemagnus/magnus-contracts/agent-definition';
 import { z } from 'zod';
+import { executionReceipt } from '../templates/execution-receipt.js';
 import { evaluationCaseSchema, experimentRequestSchema } from '../shared/browser.js';
 
 export const digest = (value: unknown): string => createHash('sha256').update(canonicalJson(value)).digest('hex');
 const revision = z.object({
-  template_id: z.string(), version: z.number(), definition_sha256: z.string(), agent_ref: z.string(),
+  template_id: z.string(), version: z.number(), definition_sha256: z.string(), persona_sha256: z.string().optional(), agent_ref: z.string(),
   soul: z.string(), identity: z.string(), omitted: z.array(z.object({ kind: z.string(), name: z.string(), reason: z.string() }))
 });
 export const Definition = z.object({
@@ -17,7 +18,7 @@ export type Definition = z.infer<typeof Definition>;
 export const TurnResult = z.object({
   state: z.string(), answer: z.string().nullable(), input_tokens: z.number().nullable(), output_tokens: z.number().nullable(),
   queue_ms: z.number().nullable(), runtime_ms: z.number().nullable(), finished_ms: z.number(), attempts: z.number().nullable(),
-  observed_ms:z.number().optional(), provider_retries: z.number().nullable().optional(), model_requests: z.array(z.string()), issue: z.string().nullable()
+  execution_receipt: executionReceipt.optional(), observed_ms:z.number().optional(), provider_retries: z.number().nullable().optional(), model_requests: z.array(z.string()), issue: z.string().nullable()
 });
 export const Turn = z.object({
   seq: z.number(), case_sha256: z.string(), pair: z.number(), arm: z.enum(['baseline', 'candidate']),

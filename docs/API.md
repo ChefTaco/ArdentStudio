@@ -699,7 +699,7 @@ ardent-studio definition verify candidate.json
 git diff --no-index agent.json candidate.json
 ```
 
-For a core llama.cpp persona, start a local Ardent profile with bounded evaluation support. Set `ARDENT_URL` to its loopback management endpoint, `ARDENT_API_TOKEN` to its management credential, and `ARDENT_MODEL_BINDING` when the definition leaves the alias unbound. Run `ardent-studio definition smoke candidate.json prompt.txt`. The receipt gives the candidate digest, model binding, task and answer. This exercises the persona in a new text-only session. Definitions requiring skills, extensions or extra capabilities need a managed development node to verify those pins.
+For a core llama.cpp persona, start a local Ardent profile with bounded evaluation support. Set `ARDENT_URL` to its loopback management endpoint, `ARDENT_API_TOKEN` to its management credential, and `ARDENT_MODEL_BINDING` when the definition leaves the alias unbound. Run `ardent-studio definition smoke candidate.json prompt.txt`. The CLI checks the accepted task ID, effective persona digest and requested model binding against each recorded model attempt. Its receipt includes the candidate digest, request IDs, any provider-reported model, and the answer. This exercises the persona in a new text-only session. Definitions requiring skills, extensions or extra capabilities need a managed development node to verify those pins.
 
 Import the candidate with `retain_portable_definition: true` to retain its exact Git digest and original skill and extension pins. The editable template is a projection of that artifact. A new hand-edited template version builds its own definition.
 
@@ -710,3 +710,5 @@ In Studio, review the target profile and bindings. Clients can include `profile`
 For a case with a human rubric, retrieve the experiment’s `blind-grades` collection. Each opaque item contains the prompt, answer and criterion. Record a pass or fail once against its grade ID. The project report shows pending judgments as unknown. Independent grading uses the blind view before examining the experiment’s arm labels. Model timings cover execution. Human scoring happens afterward. Optional severities on case checks are minor, major and critical. Checks without a declared severity are unclassified.
 
 New matched experiments freeze the ordered case-set digest and fixed sampling (temperature 0, top-p 1, seed 0, thinking disabled). They require Ardent evaluation capability level 2. Backend and hardware variation can still affect the answers.
+
+New project comparisons save this execution receipt for each completed turn. Missing or mismatched evidence leaves the pair inconclusive. Older experiments retain their original scoring and provenance.

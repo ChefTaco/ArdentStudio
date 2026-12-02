@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+- Verify the local smoke and new project comparisons against model-attempt receipts for the selected task, persona and model binding.
+
 - Add database migrations 13–17 for variations, evaluation cases, experiments, retained Git definitions and blinded human grades. Back up the Studio data directory and allow the suite migration before upgrading. Restore the pre-upgrade backup to return to the earlier schema.
 - Add offline definition verification, resealing and a local core-persona smoke command. Imports can retain the exact Git artifact for subsequent comparison and canary deployment.
 

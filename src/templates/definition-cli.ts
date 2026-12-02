@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { agentDefinitionBodySchema, credentialLikePaths, sealAgentDefinition, verifyAgentDefinition } from '@hivemagnus/magnus-contracts/agent-definition';
 import { z } from 'zod';
+import { verifyExecutionReceipt } from './execution-receipt.js';
 
 export async function definitionCommand(args: string[], env: NodeJS.ProcessEnv = process.env): Promise<unknown> {
   const [command, path, promptPath] = args;
@@ -47,8 +48,14 @@ export async function definitionCommand(args: string[], env: NodeJS.ProcessEnv =
   const deadline = Date.now() + (seconds + 15)*1000;
   while (Date.now() < deadline) {
     const task = z.object({state:z.string(), result:z.string().nullable()}).parse(await request('tasks/' + accepted.task_id));
-    if (task.state === 'completed') return { definition_sha256: d.sha256, persona_sha256: d.persona.sha256, profile: status.profile,
-      runtime: status.version, model_binding: model, task_id: accepted.task_id, answer: task.result, scope: 'isolated text smoke' };
+    if (task.state === 'completed') {
+      const raw = await request('tasks/' + accepted.task_id + '/lineage');
+      const receipt = verifyExecutionReceipt(raw, { taskId: accepted.task_id, personaSha256: d.persona.sha256, model });
+      if (receipt.verification !== 'verified') throw new Error(
+        'Local smoke ' + accepted.task_id + ' completed with ' + receipt.verification + ' execution evidence. Inspect its model attempts.');
+      return { definition_sha256: d.sha256, persona_sha256: d.persona.sha256, profile: status.profile,
+        runtime: status.version, model_binding: model, task_id: accepted.task_id, answer: task.result, scope: 'isolated text smoke', execution_receipt: receipt };
+    }
     if (!['running','queued'].includes(task.state)) throw new Error('Local smoke ' + accepted.task_id + ' ended ' + task.state);
     await delay(300);
   }

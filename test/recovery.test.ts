@@ -27,6 +27,40 @@ const events = (projectId: string, type: string) => ctx.store.events.after(proje
 const replies = (taskId: string) => ctx.store.room.messages(ctx.store.tasks.get(taskId)!.conversation_id!).filter(message => message.links.task_id === taskId && message.kind !== 'system');
 const result = (summary: string) => JSON.stringify({ outcome: 'completed', summary });
 
+describe('evaluation execution evidence', () => {
+  it.each([true, false])('keeps a completed answer without a verified persona inconclusive (lineage supported: %s)', async supported => {
+    const { project, team } = await room();
+    if (supported) ctx.magnus.enableRuntime('node1~lead');
+    const source = await turn(team.id);
+    const collection = '/projects/' + project.id;
+    const item = await json(await ctx.call('POST',collection+'/evaluation-cases',{body:{
+      title:'Receipt check',input:'Give the synthetic result.',source_task_id:source.taskId,
+      checks:[{kind:'contains',label:'Result',expected:'correct'}]
+    }}));
+    const templates = await json(await ctx.call('GET','/templates?kind=agent'));
+    const template = templates.templates[0];
+    const target = { template_id:template.id,version:template.latest_version,source_task_id:source.taskId };
+    const created = await ctx.call('POST',collection+'/experiments',{body:{
+      purpose:'compare_revisions',cases:[item.sha256],model:'fixture',repeats:1,baseline:target,candidate:target,
+      budget:{input_tokens:3000,output_tokens:300,seconds:120}
+    }});
+    expect(created.status).toBe(201);
+    const experiment = await json(created);
+    // Resume at the persisted-admission boundary with the older fake runtime's genuine task history.
+    ctx.store.db.prepare('UPDATE experiment_turns SET ardent_id=?, started_ms=? WHERE experiment_id=?')
+      .run(source.ardentId, Date.now(), experiment.id);
+    ctx.magnus.finish(source.ardentId, {state:'completed',result:'correct'});
+    const advance=()=>ctx.call('POST',collection+'/experiments/'+experiment.id+'/advance');
+    expect((await advance()).status).toBe(200);
+    const result=await json(await advance());
+    expect(result.state).toBe('finished');
+    expect(result.report.coverage.fully_scored).toBe(0);
+    for (const t of result.report.turns) expect(t.result).toMatchObject({
+      state:'incomplete',answer:'correct',execution_receipt:{verification:'unavailable'}
+    });
+  });
+});
+
 describe('project evaluation cases', () => {
   it('persists only reviewed input, rejects cross-project sources, and deduplicates the same case', async () => {
     const { project, team } = await room();

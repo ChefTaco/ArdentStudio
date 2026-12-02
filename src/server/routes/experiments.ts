@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { ardentPreviewSubmitSchema } from '@hivemagnus/magnus-contracts/ardent-service';
+import { verifyExecutionReceipt } from '../../templates/execution-receipt.js';
 import { MagnusError } from '../../clients/magnus.js';
 import { Definition, Turn, TurnResult, digest, promptFor, report, revisionFor, schedule } from '../../evaluations/experiment.js';
 import { effectiveTemplateDefinition } from '../../templates/definition.js';
@@ -36,7 +37,7 @@ export function experimentRoutes(register: ReturnType<typeof createRouter>, { st
     const source = store.tasks.get(spec.source_task_id);
     if (source?.project_id !== projectId || !source.ardent.agent_ref) throw notFound('Project agent task');
     const { definition, omitted } = await effectiveTemplateDefinition(store,version);
-    return { template_id: spec.template_id, version: spec.version, definition_sha256: definition.sha256,
+    return { template_id: spec.template_id, version: spec.version, definition_sha256: definition.sha256, persona_sha256: definition.persona.sha256,
       agent_ref: source.ardent.agent_ref, soul: definition.persona.soul_md, identity: definition.persona.identity_md, omitted };
   }
 
@@ -127,16 +128,26 @@ export function experimentRoutes(register: ReturnType<typeof createRouter>, { st
     if (t.ardent_id) {
       const task = await magnus.task(profile.agent_ref, t.ardent_id, context);
       if (task.state !== 'running' && task.state !== 'queued') {
-        const history = attempts.safeParse(await magnus.taskLineage(profile.agent_ref, task.id, context));
+        const rawHistory = await magnus.taskLineage(profile.agent_ref, task.id, context).catch((error: unknown) => {
+          if (profile.persona_sha256 && error instanceof MagnusError &&
+            ([404, 410].includes(error.status) ||
+              (error.status === 409 && ['AGENT_UPGRADE_REQUIRED', 'unsupported_capability'].includes(error.code)))) return null;
+          throw error;
+        });
+        const history = attempts.safeParse(rawHistory);
+        const receipt = profile.persona_sha256 ? verifyExecutionReceipt(rawHistory, {
+          taskId: t.ardent_id, personaSha256: profile.persona_sha256, model: definition.request.model
+        }) : undefined;
+        const unverified = task.state === 'completed' && receipt && receipt.verification !== 'verified';
         const models = history.data?.model_attempts ?? [];
         const retries = models.length && models.every(m=>m.retries!==undefined) ? models.reduce((a,m)=>a+m.retries!,0) : null;
         const metered = models.length > 0 && models.every(m => m.usage) && !(retries && retries > 0);
         const queued = models[0] ? Math.max(0,models[0].started_ms-task.created_ms) : null;
-        finish({ state: task.state, answer: task.result, input_tokens: metered ? models.reduce((s,m) => s + m.usage!.promptTokens,0) : null,
+        finish({ state: unverified ? 'incomplete' : task.state, ...(receipt ? { execution_receipt: receipt } : {}), answer: task.result, input_tokens: metered ? models.reduce((s,m) => s + m.usage!.promptTokens,0) : null,
           output_tokens: metered ? models.reduce((s,m) => s + m.usage!.completionTokens,0) : null,
           queue_ms: queued, runtime_ms: Math.max(0,task.updated_ms-task.created_ms), finished_ms: definition.protocol==='hive-evaluation/3' && task.updated_ms >= (t.started_ms ?? 0) ? task.updated_ms : clock(),
           ...(definition.protocol==='hive-evaluation/3' ? {observed_ms:clock()} : {}), attempts: history.success ? models.length : null, provider_retries:retries,
-          model_requests: models.flatMap(m => m.request_id ? [m.request_id] : []), issue: task.error });
+          model_requests: models.flatMap(m => m.request_id ? [m.request_id] : []), issue: unverified ? 'Execution evidence '+receipt.verification+' for the frozen persona or model binding' : task.error });
       }
       return { body: snapshot(read()) };
     }
