@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## [0.11.1] - 2026-12-02
+
+### Security
+
+- OpenSSL 4.0.4 in the image (CVE-2026-107494, CVE-2026-124709). No behaviour change.
+
 ## [0.11.0] - 2026-11-30
 
 ### Added
