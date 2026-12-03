@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { Definition, Turn, digest, report } from '../../evaluations/experiment.js';
 import { operationView } from '../../agents/operations.js';
 import { MagnusError } from '../../clients/magnus.js';
+import { DelegationError } from '../../clients/token-exchange.js';
 import type { AgentTemplateBody, SourceDefinition } from '../../db/repos/templates.js';
 import { TemplateConflictError } from '../../db/repos/templates.js';
 import type {
@@ -13,7 +14,7 @@ import type {
 import {
   effectiveTemplateDefinition, credentialLikePaths, DefinitionError, templateBodyFromDefinition, verifyAgentDefinition, type AgentDefinition,
 } from '../../templates/definition.js';
-import { actorOf, requireProject, requireProjectRole, type RouteDeps } from '../deps.js';
+import { actorOf, personOf, requireProject, requireProjectRole, type RouteDeps } from '../deps.js';
 import { emberpathRefusal, forgetEmberpathKey } from '../emberpath-key.js';
 import { ApiError, notFound } from '../errors.js';
 import type { createRouter } from '../routing.js';
@@ -38,6 +39,7 @@ function reviewDigest(definition: AgentDefinition, target: DeployTarget, subject
  * service identity's request as outside its endpoint scope (403 FORBIDDEN) or does not know the route (404).
  */
 function magnusDefinitionError(error: unknown): never {
+  if (error instanceof DelegationError) throw new ApiError(error.status, error.code, error.message);
   if (error instanceof MagnusError) {
     const refused = emberpathRefusal(error);
     if (refused) throw refused;
@@ -84,7 +86,7 @@ export function definitionRoutes(register: ReturnType<typeof createRouter>, deps
     let preflight;
     try {
       preflight = await magnus.validateDefinition({ definition, nodeId: input.node_id, bindings: input.bindings, emberpath_client_key: input.emberpath_client_key },
-        { actingSubject: actor.subject });
+        { person: personOf(principal) });
     } catch (error) { magnusDefinitionError(error); } finally { forgetEmberpathKey(input); }
     return { body: { definition: { name: definition.name, sha256: definition.sha256 }, omitted, preflight, ...(preflight.ok && input.profile ? { review_sha256: reviewDigest(definition,input,actor.subject ?? actor.userId) } : {}) } };
   });
@@ -119,7 +121,7 @@ export function definitionRoutes(register: ReturnType<typeof createRouter>, deps
     let accepted: { operationId: string };
     try {
       accepted = await magnus.installDefinition({ definition, nodeId: input.node_id, name: input.profile, bindings: input.bindings, apiPort: input.api_port,
-        emberpath_client_key: input.emberpath_client_key }, { actingSubject: actor.subject });
+        emberpath_client_key: input.emberpath_client_key }, { person: personOf(principal) });
     } catch (error) { magnusDefinitionError(error); } finally { forgetEmberpathKey(input); }
     const ref = `${input.node_id}~${input.profile}`;
     const template = version.body as AgentTemplateBody;

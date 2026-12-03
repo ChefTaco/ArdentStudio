@@ -1,6 +1,7 @@
 import type { Context } from 'hono';
 import { HiveError } from '@hivemagnus/hive-common/errors';
 import { ZodError } from 'zod';
+import { DelegationError } from '../clients/token-exchange.js';
 import type { Logger } from '../logger.js';
 
 export class ApiError extends Error {
@@ -17,6 +18,8 @@ export function errorResponse(c: Context, error: unknown, logger: Logger): Respo
   if (error instanceof ApiError) {
     return c.json({ error: { code: error.code, message: error.message, ...(error.details !== undefined ? { details: error.details } : {}) } }, error.status);
   }
+  // Studio could not get a Magnus token for the signed-in person: say why, and what to do about it.
+  if (error instanceof DelegationError) return c.json({ error: { code: error.code, message: error.message } }, error.status);
   if (HiveError.is(error) && error.status === 400) {
     // hive-common feed helpers: a malformed cursor or limit.
     return c.json({ error: { code: 'VALIDATION_ERROR', message: error.message } }, 400);

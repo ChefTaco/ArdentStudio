@@ -10,6 +10,7 @@ import { ChatterMostClient } from './clients/chattermost.js';
 import { HiveMemClient } from './clients/hivemem.js';
 import { MagnusClient } from './clients/magnus.js';
 import { ServiceTokenProvider } from './clients/service-token.js';
+import { PersonTokenExchange } from './clients/token-exchange.js';
 import type { Config } from './config.js';
 import { openDatabase } from './db/database.js';
 import { systemClock, type Clock } from './db/json.js';
@@ -63,7 +64,11 @@ export function createService(config: Config, options: { logger?: Logger; clock?
     tokenUrl: config.oathweave.tokenUrl, clientId: client.clientId, clientSecret: client.clientSecret, scope: client.scope,
     ...(options.fetch ? { fetch: options.fetch } : {}),
   });
-  const magnus = new MagnusClient({ baseUrl: config.magnus.url, tokens: tokens(config.magnus), ...(options.fetch ? { fetch: options.fetch } : {}) });
+  // For work a person asked for, Studio trades that person's token at Oathweave for one addressed to Magnus,
+  // as its Magnus client: the client Magnus links as the Ardent service, and so the actor Magnus expects.
+  const delegation = new PersonTokenExchange({ tokenUrl: config.oathweave.tokenUrl, clientId: config.magnus.clientId, clientSecret: config.magnus.clientSecret,
+    ...(options.fetch ? { fetch: options.fetch } : {}) });
+  const magnus = new MagnusClient({ baseUrl: config.magnus.url, tokens: tokens(config.magnus), delegation, ...(options.fetch ? { fetch: options.fetch } : {}) });
   const hivemem = new HiveMemClient({ baseUrl: config.hivemem.url, tokens: tokens(config.hivemem), ...(options.fetch ? { fetch: options.fetch } : {}) });
   const chattermost = config.chattermost ? new ChatterMostClient(config.chattermost.webhookUrl, options.fetch) : undefined;
   const knowledge = new KnowledgeSync(store, blobs, hivemem, logger);

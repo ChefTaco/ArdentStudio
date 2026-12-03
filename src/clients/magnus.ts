@@ -1,14 +1,23 @@
 // Magnus is the only way ArdentStudio reaches an agent. It calls the Magnus control API
-// with its own Oathweave service identity (audience `magnus`) and, for work a person asked
-// for, forwards that person's Oathweave subject in x-acting-subject so Magnus can check
-// and audit both. ArdentStudio never talks to nodes or Ardent directly and holds no Ardent token.
+// with its own Oathweave service identity (audience `magnus`). For work a person asked for it
+// presents that person's own token instead: the token they signed in to Studio with, exchanged
+// at Oathweave (RFC 8693) for one addressed to Magnus that names the person as subject and
+// Studio's client as the actor (src/clients/token-exchange.ts). Magnus then decides by the
+// person's own Magnus link and role and audits both. Studio never names the person itself: it
+// sends no acting-subject header. ArdentStudio never talks to nodes or Ardent directly and holds
+// no Ardent token.
+//
+// Which token a call carries: with a person in its CallContext, every action (POST) and the
+// configuration read carry the person's delegated token; every other read, and every call without
+// a person (the conductor, the importer, the operation relay), carries the service token, which
+// has the service identity's own reach and nothing more.
 //
 // The routes, action bodies and answers come from @hivemagnus/magnus-contracts/ardent-service
 // (`ardentServiceRoutes`, the routes a linked service identity may call), pinned to the Magnus
 // release Studio is built against. Only shapes that contract leaves open are typed here: the
 // installation (which it answers as a record) and the Ardent management resources it relays as-is.
-// The agent changes (identity-save, skill-set, config-save, skill-install and reading config) need an
-// acting Magnus ADMIN in x-acting-subject (ARDENT_SERVICE_ADMIN_ACTIONS).
+// The agent changes (identity-save, skill-set, config-save, skill-install and reading config) need the
+// delegated token of a person who is a Magnus ADMIN (ARDENT_SERVICE_ADMIN_ACTIONS).
 // A node agent reports `capabilities.studio` (ARDENT_STUDIO_CAPABILITY): 1 for sessions, streams and
 // artifacts, 2 for missions, pause and resume, previews and development, 3 for skill-install; below
 // that Magnus answers 409 AGENT_UPGRADE_REQUIRED. A node agent that reports `capabilities.lineage` >= 1
@@ -31,7 +40,6 @@ import {
   agentDefinitionInstallRequestSchema, agentDefinitionPreflightSchema, agentDefinitionProblemSchema, agentDefinitionValidateRequestSchema,
 } from '@hivemagnus/magnus-contracts/agent-definition';
 import {
-  ARDENT_ACTING_SUBJECT_HEADER,
   ARDENT_SERVICE_CONFIG_PATHS,
   ardentAgentDeployRequestSchema,
   ardentAgentOperationSchema,
@@ -67,7 +75,9 @@ import {
   type ArdentTaskRecoveryDecision,
 } from '@hivemagnus/magnus-contracts/ardent-service';
 import { z } from 'zod';
+import type { PersonToken } from '../auth/person-token.js';
 import type { ServiceTokenProvider } from './service-token.js';
+import { DelegationError, type PersonTokenExchange } from './token-exchange.js';
 import { trimTrailingSlashes } from '../url.js';
 
 export {
@@ -77,8 +87,6 @@ export {
   type ArdentTaskRecoveryDecision,
 } from '@hivemagnus/magnus-contracts/ardent-service';
 export { ARDENT_CONTEXT_ITEMS_MAX_BYTES } from '@hivemagnus/magnus-contracts/browser';
-
-export const ACTING_SUBJECT_HEADER = ARDENT_ACTING_SUBJECT_HEADER;
 
 /** The largest server-sent event Studio reads from a Magnus stream. */
 export const MAX_SSE_EVENT_BYTES = 4 * 1024 * 1024;
@@ -134,8 +142,11 @@ export function agentRef(nodeId: string, profile: string): string {
 }
 
 export interface CallContext {
-  /** The Oathweave subject of the person this call acts for. Omit for Studio's own background work. */
-  actingSubject?: string | undefined;
+  /**
+   * The signed-in person this call acts for: their own token, from the request Studio is serving. Actions and
+   * the configuration read then carry that person's delegated token. Omit for Studio's own background work.
+   */
+  person?: PersonToken | undefined;
   signal?: AbortSignal | undefined;
   /** The execution context the call belongs to (a task's), sent as x-hive-execution. Attribution only. */
   execution?: ExecutionContext | undefined;
@@ -258,8 +269,8 @@ export const STUDIO_ACTIONS = ['session-open', 'mission-submit', 'task-pause', '
 /** Actions of the Ardent 3.2.0 runtime contracts (Magnus 3.3.0, studio >= 4): task-recovery needs the profile's recovery >= 1. */
 export const RUNTIME_ACTIONS = ['task-recovery'] as const;
 /**
- * Lucent operator actions (Magnus with node agent studio >= 7). A service identity runs them only for a linked
- * Magnus ADMIN. A Magnus without them answers 400 "Invalid Ardent action"; its reads answer 403 to a service.
+ * Lucent operator actions (Magnus with node agent studio >= 7). A service identity runs them only with the delegated
+ * token of a Magnus ADMIN. A Magnus without them answers 400 "Invalid Ardent action"; its reads answer 403 to a service.
  */
 export const LUCENT_ACTIONS = ['lucent-mode', 'lucent-rollback', 'lucent-review', 'lucent-challenge', 'lucent-strategy', 'lucent-feedback'] as const;
 export type LucentAction = typeof LUCENT_ACTIONS[number];
@@ -309,8 +320,8 @@ export type NewAgentRequest = z.input<typeof ardentAgentDeployRequestSchema>;
 export type MagnusAgentOperation = z.infer<typeof ardentAgentOperationSchema>;
 
 /**
- * Magnus 3.3.0 agent definitions (POST /ardent/agent-definitions/validate and …/install). Both need an acting Magnus
- * ADMIN and take the write-only emberpath_client_key for an Emberpath-alias definition (Magnus 3.5.0).
+ * Magnus 3.3.0 agent definitions (POST /ardent/agent-definitions/validate and …/install). Both need a person who is a
+ * Magnus ADMIN and take the write-only emberpath_client_key for an Emberpath-alias definition (Magnus 3.5.0).
  */
 export type DefinitionValidateRequest = z.input<typeof agentDefinitionValidateRequestSchema>;
 export type DefinitionInstallRequest = z.input<typeof agentDefinitionInstallRequestSchema>;
@@ -330,6 +341,8 @@ const operationAcceptedSchema = z.object({ operationId: z.string() });
 export interface MagnusClientOptions {
   baseUrl: string;
   tokens: Pick<ServiceTokenProvider, 'token' | 'invalidate'>;
+  /** Exchanges a person's token for one addressed to Magnus. Without it, a call that needs the person fails closed. */
+  delegation?: Pick<PersonTokenExchange, 'token' | 'forget'>;
   fetch?: typeof fetch;
   timeoutMs?: number;
 }
@@ -407,7 +420,7 @@ export class MagnusClient {
     return ardentIdentityFileSchema.parse(await this.resource(ref, `identity/${kind}`, context));
   }
 
-  /** The profile's config.yaml and its revision. Needs an acting Magnus ADMIN. */
+  /** The profile's config.yaml and its revision. Needs a person who is a Magnus ADMIN. */
   async config(ref: string, context: CallContext = {}): Promise<ArdentConfigFile> {
     return ardentConfigFileSchema.parse(await this.resource(ref, 'config', context));
   }
@@ -583,15 +596,15 @@ export class MagnusClient {
     return ardentTaskPauseStateSchema.parse(await this.action(ref, 'task-resume', { target: uuid(taskId) }, context));
   }
 
-  /** A side-effect-free preview task with draft overrides. studio >= 2; needs the acting person. */
+  /** A side-effect-free preview task with draft overrides. studio >= 2; needs the person it is for. */
   async submitPreview(ref: string, body: z.input<typeof ardentPreviewSubmitSchema>, context: CallContext) {
-    if (!context.actingSubject) throw new MagnusError('A preview needs the acting person', 400, 'ACTING_SUBJECT_REQUIRED');
+    requirePerson(context, 'A preview');
     return ardentTaskAdmissionSchema.parse(await this.action(ref, 'preview-submit', { body: ardentPreviewSubmitSchema.parse(body) }, context));
   }
 
-  /** Record a development note. studio >= 2; needs the acting person. */
+  /** Record a development note. studio >= 2; needs the person it is for. */
   async addDevelopmentNote(ref: string, body: z.input<typeof ardentDevelopmentNoteSchema>, context: CallContext) {
-    if (!context.actingSubject) throw new MagnusError('A development note needs the acting person', 400, 'ACTING_SUBJECT_REQUIRED');
+    requirePerson(context, 'A development note');
     return ardentDevelopmentRecordSchema.parse(await this.action(ref, 'development-note', { body: ardentDevelopmentNoteSchema.parse(body) }, context));
   }
 
@@ -626,25 +639,25 @@ export class MagnusClient {
     yield* parseSseStream(response.body!, sseOptions(options.signal));
   }
 
-  /** Magnus New Agent deploy operation. Magnus runs it only when the acting person is a Magnus ADMIN. */
+  /** Magnus New Agent deploy operation. Magnus runs it only for a person who is a Magnus ADMIN. */
   async createAgent(body: NewAgentRequest, context: CallContext): Promise<{ operationId: string }> {
-    if (!context.actingSubject) throw new MagnusError('New Agent needs the acting person', 400, 'ACTING_SUBJECT_REQUIRED');
+    requirePerson(context, 'New Agent');
     return operationAcceptedSchema.parse(await this.json('POST', '/api/v1/ardent/agents', context, ardentAgentDeployRequestSchema.parse(body)));
   }
 
-  /** Magnus's preflight of an agent definition for a node and bindings (Magnus 3.3.0). Needs an acting ADMIN. */
+  /** Magnus's preflight of an agent definition for a node and bindings (Magnus 3.3.0). Needs a person who is a Magnus ADMIN. */
   async validateDefinition(body: DefinitionValidateRequest, context: CallContext): Promise<DefinitionPreflight> {
-    if (!context.actingSubject) throw new MagnusError('Validating a definition needs the acting person', 400, 'ACTING_SUBJECT_REQUIRED');
+    requirePerson(context, 'Validating a definition');
     return definitionPreflightSchema.parse(await this.json('POST', '/api/v1/ardent/agent-definitions/validate', context,
       agentDefinitionValidateRequestSchema.parse(body)));
   }
 
   /**
    * Install an agent definition as a new profile (Magnus 3.3.0): a New Agent operation of kind definition, started
-   * only when the preflight passes (else 409 PREFLIGHT_FAILED with details.problems). Needs an acting ADMIN.
+   * only when the preflight passes (else 409 PREFLIGHT_FAILED with details.problems). Needs a person who is a Magnus ADMIN.
    */
   async installDefinition(body: DefinitionInstallRequest, context: CallContext): Promise<{ operationId: string }> {
-    if (!context.actingSubject) throw new MagnusError('Installing a definition needs the acting person', 400, 'ACTING_SUBJECT_REQUIRED');
+    requirePerson(context, 'Installing a definition');
     return operationAcceptedSchema.parse(await this.json('POST', '/api/v1/ardent/agent-definitions/install', context,
       agentDefinitionInstallRequestSchema.parse(body)));
   }
@@ -661,9 +674,9 @@ export class MagnusClient {
     yield* parseSseStream(response.body!, sseOptions(options.signal));
   }
 
-  /** Resume a failed operation from its first unfinished step. Needs an acting ADMIN. */
+  /** Resume a failed operation from its first unfinished step. Needs a person who is a Magnus ADMIN. */
   async resumeAgentOperation(operationId: string, context: CallContext): Promise<{ operationId: string }> {
-    if (!context.actingSubject) throw new MagnusError('Resuming an operation needs the acting person', 400, 'ACTING_SUBJECT_REQUIRED');
+    requirePerson(context, 'Resuming an operation');
     return operationAcceptedSchema.parse(await this.json('POST', `/api/v1/ardent/agents/operations/${operationIdOf(operationId)}/resume`, context));
   }
 
@@ -679,9 +692,16 @@ export class MagnusClient {
 
   private async send(method: string, path: string, context: CallContext, body?: unknown, extraHeaders: Record<string, string> = {}, timeoutMs = this.options.timeoutMs ?? 20_000): Promise<Response> {
     const correlation = correlationHeaders(context.execution);
+    // The person's own delegated token where the call is theirs; Studio's service token otherwise. Never both,
+    // and never a header that names the person.
+    const person = context.person !== undefined && actsForPerson(method, path) ? context.person : undefined;
+    const bearer = (): Promise<string> => {
+      if (!person) return this.options.tokens.token();
+      if (!this.options.delegation) throw new DelegationError('TOKEN_EXCHANGE_UNAVAILABLE', 'This Studio is not set up to act for a person in Magnus.');
+      return this.options.delegation.token(person);
+    };
     const attempt = async () => {
-      const headers: Record<string, string> = { ...correlation, authorization: `Bearer ${await this.options.tokens.token()}`, accept: 'application/json', ...extraHeaders };
-      if (context.actingSubject) headers[ACTING_SUBJECT_HEADER] = context.actingSubject;
+      const headers: Record<string, string> = { ...correlation, authorization: `Bearer ${await bearer()}`, accept: 'application/json', ...extraHeaders };
       if (body !== undefined) headers['content-type'] = 'application/json';
       const signals = [context.signal, timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined].filter((signal): signal is AbortSignal => Boolean(signal));
       return this.request(`${this.baseUrl}${path}`, {
@@ -691,9 +711,11 @@ export class MagnusClient {
     };
     let response = await attempt();
     if (response.status === 401) {
-      // A revoked or rotated service token: fetch a new one once.
+      // A revoked or rotated service token, or a delegated token that ran out: get a new one once. A person
+      // whose session ended gets no new one, and the exchange says so.
       await response.body?.cancel();
-      this.options.tokens.invalidate();
+      if (person) this.options.delegation?.forget(person);
+      else this.options.tokens.invalidate();
       response = await attempt();
     }
     return response;
@@ -728,6 +750,20 @@ export function correlationHeaders(execution?: ExecutionContext): Record<string,
     Object.assign(headers, executionHeaders(execution));
   }
   return headers;
+}
+
+/**
+ * Whether a call made with a person in hand is that person's act, and so carries their delegated token: every
+ * action (POST), and the configuration read, which Magnus answers only for an ADMIN. Other reads are Studio's
+ * own: Magnus needs no person for them, and a person without Magnus access can still see the agents.
+ */
+export function actsForPerson(method: string, path: string): boolean {
+  return method === 'POST' || (method === 'GET' && /\/profiles\/[^/]+\/config$/.test(path));
+}
+
+/** A call Magnus runs only for a person: fail before anything is sent when there is no token of theirs. */
+function requirePerson(context: CallContext, what: string): void {
+  if (!context.person) throw new DelegationError('PERSON_TOKEN_REQUIRED', `${what} needs the signed-in person it is for; Studio's own background work cannot do it.`);
 }
 
 function validated<T>(schema: z.ZodType<T>, value: unknown, action: string): T {

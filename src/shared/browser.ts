@@ -1468,13 +1468,25 @@ export const previewTextEventSchema = z.object({ step: z.number().int(), text: z
 export const previewJournalEventSchema = z.object({ sequence: z.number().int(), kind: z.string() });
 export const previewDoneEventSchema = z.object({ task_id: z.string(), state: z.string(), result: z.string().nullable(), error: z.string().nullable() });
 export const previewErrorEventSchema = z.object({ code: z.string(), message: z.string() });
+/**
+ * Why Studio could not act for the signed-in person in Magnus. Studio exchanges the person's own token at Oathweave
+ * for one addressed to Magnus; these are that exchange's failures, answered before Magnus is called, by every route
+ * that changes an agent, runs a preview, records a development note or starts a study for the person.
+ * TOKEN_EXCHANGE_NOT_CONFIGURED (409): Oathweave has no token-exchange policy for Studio's Magnus client (or runs a
+ * release that cannot exchange for it); an administrator must configure it. MAGNUS_ACCESS_REQUIRED (403): the person holds no Magnus permission.
+ * TOKEN_EXCHANGE_REFUSED (409): Oathweave refused the person's sign-in; sign in again. TOKEN_EXCHANGE_UNAVAILABLE
+ * (503): Oathweave could not be reached; retry. The message says what to do and is safe to show.
+ */
+export const DELEGATION_ERROR_CODES = ['TOKEN_EXCHANGE_NOT_CONFIGURED', 'MAGNUS_ACCESS_REQUIRED', 'TOKEN_EXCHANGE_REFUSED', 'TOKEN_EXCHANGE_UNAVAILABLE'] as const;
 export const APPLY_PARTS = ['soul', 'identity', 'skills', 'model'] as const;
 export const applyRequestSchema = z.object({
   parts: z.array(z.enum(APPLY_PARTS)).min(1).max(APPLY_PARTS.length).refine(value => new Set(value).size === value.length, 'Duplicate part'),
 }).strict();
 /**
- * Codes of a failed part besides Magnus's own: ACTING_ADMIN_REQUIRED and ACTING_SUBJECT_UNLINKED (the
- * person is not a linked Magnus ADMIN), CONFIG_PATH_FORBIDDEN, CONFLICT (the agent changed since the
+ * Codes of a failed part besides Magnus's own: ACTING_ADMIN_REQUIRED (the person is not a Magnus ADMIN), FORBIDDEN
+ * (Magnus has no account link or permission for the person; ACTING_SUBJECT_UNLINKED from a Magnus that predates
+ * token exchange), TOKEN_EXCHANGE_NOT_CONFIGURED, MAGNUS_ACCESS_REQUIRED, TOKEN_EXCHANGE_REFUSED and
+ * TOKEN_EXCHANGE_UNAVAILABLE (Studio could not get the person's Magnus token from Oathweave; see DELEGATION_ERROR_CODES), CONFIG_PATH_FORBIDDEN, CONFLICT (the agent changed since the
  * draft's base revision), INVALID_INPUT (Magnus or Ardent rejected the value), BASE_REVISION_MISSING,
  * CONFIG_REVISION_REQUIRED, UNKNOWN_SKILL and CONFIG_UNREADABLE.
  */
@@ -2129,7 +2141,7 @@ export const ardentStudioBrowserRoutes: readonly ArdentStudioBrowserRoute[] = [
 
   // Agents
   { method: 'GET', path: '/agents', response: listAgentsResponseSchema, permissions: READ, idempotent: false, note: 'Magnus-managed Ardent profiles. When Magnus is unavailable the list is empty and magnus.state says so.' },
-  { method: 'POST', path: '/agents', requestBody: 'json', request: newAgentRequestSchema, response: agentOperationResponseSchema, permissions: AGENTS_ADMIN, idempotent: true, successStatus: 201, note: 'Magnus New Agent with the acting person: Magnus also requires that person to be a Magnus ADMIN (403 ACTING_ADMIN_REQUIRED). The agent always gets HiveMem. An emberpath_alias model needs the write-only emberpath_client_key: 400 EMBERPATH_KEY_REQUIRED without it, 409 EMBERPATH_NOT_EXPLICIT, 422 EMBERPATH_KEY_INVALID, EMBERPATH_KEY_FORBIDDEN or EMBERPATH_ALIAS_UNAVAILABLE; it is never stored or returned. Progress is relayed as agent.operation.updated on project_id\'s stream.' },
+  { method: 'POST', path: '/agents', requestBody: 'json', request: newAgentRequestSchema, response: agentOperationResponseSchema, permissions: AGENTS_ADMIN, idempotent: true, successStatus: 201, note: 'Magnus New Agent with the acting person, whose own sign-in Studio exchanges at Oathweave for a Magnus token (DELEGATION_ERROR_CODES when it cannot, for example 409 TOKEN_EXCHANGE_NOT_CONFIGURED): Magnus also requires that person to be a Magnus ADMIN (403 ACTING_ADMIN_REQUIRED). The agent always gets HiveMem. An emberpath_alias model needs the write-only emberpath_client_key: 400 EMBERPATH_KEY_REQUIRED without it, 409 EMBERPATH_NOT_EXPLICIT, 422 EMBERPATH_KEY_INVALID, EMBERPATH_KEY_FORBIDDEN or EMBERPATH_ALIAS_UNAVAILABLE; it is never stored or returned. Progress is relayed as agent.operation.updated on project_id\'s stream.' },
   { method: 'GET', path: '/agents/operations/{operationId}', response: agentOperationResponseSchema, permissions: READ, idempotent: false, note: 'Operations started from Studio. Magnus\'s current view, or the last relayed one when Magnus is unreachable.' },
   { method: 'GET', path: '/agents/{agentRef}/presentation', response: presentationSchema, permissions: READ, idempotent: false },
   { method: 'PUT', path: '/agents/{agentRef}/presentation', requestBody: 'json', request: putPresentationRequestSchema, response: presentationSchema, permissions: WRITE, idempotent: true, agentRole: 'editor', note: 'Studio-only display name and portrait; the agent itself is unchanged.' },

@@ -55,7 +55,8 @@ describe('agent presentation and drafts', () => {
     expect(draft.draft).toMatchObject({ agent_ref: REF, user_id: 'operator', draft: { soul: 'Calm and exact.', model: 'fixture-alias' },
       base: { soul_revision: digest(`# soul of ${REF}\n`) } });
     expect(draft.draft.base.identity_revision).toBeUndefined();
-    expect(ctx.magnus.calls.find(call => call.path.endsWith('/identity/soul'))?.actingSubject).toBe('subject-operator');
+    // Identity reads are Studio's own; only the configuration read (below, for an ADMIN) carries the person.
+    expect(ctx.magnus.calls.find(call => call.path.endsWith('/identity/soul'))).toMatchObject({ actingSubject: undefined, headers: { authorization: 'Bearer fixture-service-token' } });
     expect(await json(await ctx.call('DELETE', `/agents/${REF}/draft`))).toEqual({ draft: null });
     expect(ctx.store.agents.draft(REF, 'operator')).toBeUndefined();
   });
@@ -218,8 +219,10 @@ describe('apply', () => {
     ctx.magnus.admins.clear();
     expect((await json(await ctx.call('POST', `/agents/${REF}/apply`, { body: { parts: ['soul'] } }))).results[0])
       .toMatchObject({ code: 'ACTING_ADMIN_REQUIRED', error: expect.stringContaining('Magnus ADMIN') });
+    // A person without a Magnus link or permission: Magnus refuses their delegated token outright.
     ctx.magnus.unlinked.add('subject-operator');
-    expect((await json(await ctx.call('POST', `/agents/${REF}/apply`, { body: { parts: ['soul'] } }))).results[0]).toMatchObject({ code: 'ACTING_SUBJECT_UNLINKED' });
+    expect((await json(await ctx.call('POST', `/agents/${REF}/apply`, { body: { parts: ['soul'] } }))).results[0])
+      .toMatchObject({ code: 'FORBIDDEN', error: expect.stringContaining('no linked Magnus account') });
     // Without a readable configuration the draft has no configuration base, and Apply says so.
     await ctx.call('PUT', `/agents/${REF}/draft`, { body: { draft: { model: 'other-alias' } } });
     expect((await json(await ctx.call('POST', `/agents/${REF}/apply`, { body: { parts: ['model'] } }))).results[0]).toMatchObject({ code: 'CONFIG_REVISION_REQUIRED' });

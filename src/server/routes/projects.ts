@@ -8,7 +8,7 @@ import type { createProjectRequestSchema, listPeopleQuerySchema, listProjectsQue
 import { PEOPLE_SEARCH_LIMIT } from '../../shared/browser.js';
 import { publicTask } from '../../conductor/conductor.js';
 import { validateAssignment } from '../../team/service.js';
-import { actorOf, requireActive, requireProject, type RouteDeps } from '../deps.js';
+import { actorOf, personOf, requireActive, requireProject, type RouteDeps } from '../deps.js';
 import { ApiError } from '../errors.js';
 import type { createRouter } from '../routing.js';
 
@@ -153,7 +153,7 @@ export function projectRoutes(register: ReturnType<typeof createRouter>, deps: R
     }))();
     const { current, draft, ...rest } = view;
     const subject = draft ?? current;
-    const validation = subject ? await validateAssignment(view.project, subject.body, deps.agents, { actingSubject: principal?.subject }) : null;
+    const validation = subject ? await validateAssignment(view.project, subject.body, deps.agents, { person: personOf(principal) }) : null;
     return { body: { ...rest, team: { current, draft, validation } } };
   });
 

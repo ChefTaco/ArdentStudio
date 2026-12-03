@@ -7,7 +7,7 @@ let ctx: TestContext;
 afterEach(() => ctx?.close());
 
 describe('agents through Magnus', () => {
-  it('lists Magnus profiles with Studio presentation and forwards the acting subject', async () => {
+  it('lists Magnus profiles with Studio presentation, as Studio itself whoever asks', async () => {
     ctx = await createTestContext();
     ctx.magnus.profiles = [profile('node1', 'lead'), profile('node2', 'mapper', { running: false }), profile('node3', 'broken', { error: 'Config invalid' })];
     ctx.store.agents.savePresentation({ agentRef: 'node1~lead', portrait: { preset: 'silhouette-a', accent: 'amber', emblem: 'crown' }, avatarFileId: null, displayName: 'Story Lead', updatedBy: 'operator' });
@@ -18,7 +18,10 @@ describe('agents through Magnus', () => {
       ['node1~lead', 'Story Lead', true], ['node2~mapper', 'mapper', false], ['node3~broken', 'broken', false],
     ]);
     expect(list.agents[0]).not.toHaveProperty('hostname');
-    expect(ctx.magnus.calls.at(-1)).toMatchObject({ method: 'GET', path: '/api/v1/ardent/profiles', actingSubject: 'subject-operator' });
+    // A read is Studio's own: the service token, no exchange, and nothing that names the person.
+    expect(ctx.magnus.calls.at(-1)).toMatchObject({ method: 'GET', path: '/api/v1/ardent/profiles', headers: { authorization: 'Bearer fixture-service-token' } });
+    expect(ctx.magnus.calls.at(-1)!.actingSubject).toBeUndefined();
+    expect(ctx.oathweave.exchanges).toHaveLength(0);
   });
 
   it('reports Magnus being unavailable instead of inventing agents', async () => {

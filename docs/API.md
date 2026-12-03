@@ -413,7 +413,9 @@ Agent Studio (`:ref` is `<nodeId>~<profile>`):
     Magnus's allowed settings changed, and sends it with `config-save`.
 
   Results are per part: `applied`, `unchanged` or `failed` with a code: `ACTING_ADMIN_REQUIRED`,
-  `ACTING_SUBJECT_UNLINKED`, `CONFIG_PATH_FORBIDDEN`, `CONFLICT` (the agent changed since the draft
+  `FORBIDDEN` (Magnus has no account link or permission for the person), a
+  [token exchange failure](OATHWEAVE.md#acting-for-a-person-in-magnus-token-exchange) such as
+  `TOKEN_EXCHANGE_NOT_CONFIGURED`, `CONFIG_PATH_FORBIDDEN`, `CONFLICT` (the agent changed since the draft
   was saved), `INVALID_INPUT` (Magnus or Ardent rejected the value), `CONFIG_REVISION_REQUIRED`,
   `BASE_REVISION_MISSING`, `UNKNOWN_SKILL`, or Magnus's own code. Applied parts leave the draft; a
   draft that still changes configuration is rebased on the newest configuration revision.
@@ -463,7 +465,10 @@ Agent Studio (`:ref` is `<nodeId>~<profile>`):
   (`scored: false`), and Studio records an `operator_challenge` development note linking the task
   and the belief (`linked`, `link_error`).
 - **New Agent** (`POST /agents`) asks Magnus to deploy a new Ardent profile as the acting person
-  (Magnus requires a Magnus ADMIN: `403 ACTING_ADMIN_REQUIRED`), always with HiveMem. An agent
+  (Magnus requires a Magnus ADMIN: `403 ACTING_ADMIN_REQUIRED`), always with HiveMem. Like every
+  route that acts for the person in Magnus, it answers a
+  [token exchange failure](OATHWEAVE.md#acting-for-a-person-in-magnus-token-exchange) (for example
+  `409 TOKEN_EXCHANGE_NOT_CONFIGURED`) when Studio cannot get that person's Magnus token. An agent
   template version fills the soul, identity, local skills and Studio portrait. An `emberpath_alias`
   model needs the write-only `emberpath_client_key` (see the Emberpath client key above): Magnus
   answers `400 EMBERPATH_KEY_REQUIRED` without it, `409 EMBERPATH_NOT_EXPLICIT`, or `422

@@ -1,6 +1,7 @@
 import type { AgentDirectory } from '../agents/directory.js';
 import type { OperationRelay } from '../agents/operations.js';
 import type { Authenticator, Principal } from '../auth/authenticator.js';
+import type { PersonToken } from '../auth/person-token.js';
 import type { IdentityLink } from '../auth/links.js';
 import { roleAtLeast, type ProjectAccess } from '../auth/project-access.js';
 import type { BlobStore } from '../blobs/store.js';
@@ -56,6 +57,14 @@ export type RouteDeps = AppDeps & { access: ProjectAccess };
 export function actorOf(principal: Principal | undefined): AuditActor {
   if (!principal) throw new ApiError(401, 'UNAUTHENTICATED', 'A bearer token is required');
   return { userId: principal.userId, subject: principal.subject, issuer: principal.issuer };
+}
+
+/**
+ * The signed-in person's own token, for Magnus calls made for them (CallContext.person). Undefined for a
+ * service; a call that needs the person then fails closed.
+ */
+export function personOf(principal: Principal | undefined): PersonToken | undefined {
+  return principal?.person;
 }
 
 export function requireProject(store: Store, id: string | undefined): Project {

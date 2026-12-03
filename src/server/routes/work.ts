@@ -11,7 +11,7 @@ import {
   type createDecisionRequestSchema, type createTaskRequestSchema, type listTasksQuerySchema, type reassignTaskRequestSchema, type supersedeDecisionRequestSchema,
   type taskRecoveryRequestSchema, variationRequestSchema, variationSchema,
 } from '../../shared/browser.js';
-import { actorOf, requireActive, requireProject, type AppDeps } from '../deps.js';
+import { actorOf, personOf, requireActive, requireProject, type AppDeps } from '../deps.js';
 import { ApiError, notFound } from '../errors.js';
 import type { createRouter } from '../routing.js';
 import { requireTeam } from './room.js';
@@ -133,7 +133,7 @@ export function workRoutes(register: ReturnType<typeof createRouter>, deps: AppD
     // The node and runtime each reject an unsupported override. Never fall back to a normal preview.
     const request = ardentPreviewSubmitSchema.safeParse({ prompt: input.change, overrides: { variation_of: input.source_attempt, evaluation:{ input_tokens:16000,output_tokens:2048,seconds:120 } }, idempotency_key: key });
     if (!request.success) throw new ApiError(409, 'VARIATION_UNAVAILABLE', 'This Studio build needs the Magnus contract for task variations');
-    const context = { actingSubject: actor.subject };
+    const context = { person: personOf(principal) };
     const profile = await deps.magnus.status(task.ardent.agent_ref, context);
     if (!profile.capabilities?.task_variation) throw new ApiError(409, 'VARIATION_UNAVAILABLE', 'This profile does not support text-only comparison forks');
     const accepted = await deps.magnus.submitPreview(task.ardent.agent_ref, request.data, context);
@@ -158,7 +158,7 @@ export function workRoutes(register: ReturnType<typeof createRouter>, deps: AppD
     const row = store.db.prepare('SELECT agent_ref FROM task_variations WHERE task_id = ? AND variation_id = ?').get(task.id, params.variationId ?? '');
     if (!row) throw notFound('Variation');
     const ref = z.object({ agent_ref: z.string() }).parse(row).agent_ref;
-    const result = await deps.magnus.task(ref, params.variationId!, { actingSubject: actorOf(principal).subject });
+    const result = await deps.magnus.task(ref, params.variationId!, { person: personOf(principal) });
     return { body: { state: result.state, result: result.result, error: result.error } };
   });
 
