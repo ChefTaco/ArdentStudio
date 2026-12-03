@@ -49,6 +49,24 @@ export class ProjectAccess {
     return (projectId, createdBy) => projectRole(principal, restricted.get(projectId) ?? { mode: 'everyone', revision: 0, createdBy, members: [] });
   }
 
+  /**
+   * The principal's highest role across the projects where an agent holds a role (in the published or the draft
+   * team). `unbound` when the agent holds no role anywhere, so no project decides who works with it; null when it
+   * holds roles only in projects the principal cannot see. A Studio admin is the owner everywhere.
+   */
+  agentRole(principal: Principal, agentRef: string): ProjectRole | 'unbound' | null {
+    if (principal.kind === 'service') return null;
+    if (isStudioAdmin(principal)) return 'owner';
+    const projects = this.store.team.projectsForAgent(agentRef);
+    if (!projects.size) return 'unbound';
+    let best: ProjectRole | null = null;
+    for (const projectId of projects) {
+      const role = this.roleIn(principal, projectId);
+      if (role !== null && (best === null || RANK[role] > RANK[best])) best = role;
+    }
+    return best;
+  }
+
   /** Whether the principal owns at least one project (and so can edit a members list). Admins own every project. */
   ownsAny(principal: Principal): boolean {
     if (principal.kind === 'service') return false;

@@ -5,6 +5,7 @@ import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 import { ConfigEditError, configuredSkills, editConfig, modelPath } from '../../agents/config-edit.js';
 import { operationView } from '../../agents/operations.js';
+import { RASTER_IMAGE_TYPES } from '../../blobs/content.js';
 import {
   ardentAgentOperationSchema, ARDENT_SERVICE_CAN_RESTART, type LucentAction, ardentTaskDoneEventSchema, ardentTaskJournalEventSchema, ardentTaskTextEventSchema, MagnusError, parseAgentRef,
   type MagnusAgentOperation,
@@ -151,6 +152,10 @@ export function agentStudioRoutes(register: ReturnType<typeof createRouter>, dep
     // A file of a project the caller cannot see is as unknown as one that does not exist.
     if (input.avatar_file_id && (avatar?.purpose !== 'avatar' || !principal || deps.access.roleIn(principal, avatar.project_id) === null)) {
       throw new ApiError(422, 'UNKNOWN_FILE', 'avatar_file_id must be a file uploaded with purpose avatar');
+    }
+    // A new portrait is a raster image. A portrait saved before this rule stays while it is not replaced.
+    if (avatar && !RASTER_IMAGE_TYPES.has(avatar.mime) && store.agents.presentation(ref)?.avatar_file_id !== avatar.id) {
+      throw new ApiError(422, 'UNKNOWN_FILE', 'avatar_file_id must be a PNG, JPEG, WebP or GIF image uploaded with purpose avatar');
     }
     const actor = actorOf(principal);
     const saved = store.tx(() => {

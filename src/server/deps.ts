@@ -76,6 +76,20 @@ export function requireProjectRole(access: ProjectAccess, principal: Principal |
   return role;
 }
 
+/**
+ * Require a role in a project where the agent holds a role. An agent that holds roles only in projects the caller
+ * cannot see answers 404, as an agent that does not exist; too low a role answers 403. An agent without any role
+ * (one New Agent just created, or one nobody has assigned yet) is open to the route's permissions alone.
+ */
+export function requireAgentRole(access: ProjectAccess, principal: Principal | undefined, agentRef: string, required: ProjectRole): void {
+  if (!principal) throw new ApiError(401, 'UNAUTHENTICATED', 'A bearer token is required');
+  const role = access.agentRole(principal, agentRef);
+  if (role === null) throw notFound('Agent');
+  if (role !== 'unbound' && !roleAtLeast(role, required)) {
+    throw new ApiError(403, 'PROJECT_ROLE_REQUIRED', `This needs the ${required} role in a project where the agent has a role`, { required, role });
+  }
+}
+
 export function requireActive(project: Project): Project {
   if (project.status !== 'active') throw new ApiError(409, 'PROJECT_ARCHIVED', 'The project is archived; reopen it to make changes');
   return project;

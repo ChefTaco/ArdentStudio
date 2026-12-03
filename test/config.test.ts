@@ -28,6 +28,7 @@ describe('configuration', () => {
     expect(config.port).toBe(8097);
     expect(config.maxBlobBytes).toBe(DEFAULT_MAX_BLOB_BYTES);
     expect(config.eventRetentionDays).toBe(30);
+    expect([config.maxHandoffsPerTask, config.maxHandoffChain]).toEqual([20, 50]);
     expect(config.magnus.url).toBe('https://magnus.example.com');
     expect(config.oathweave.identities).toHaveLength(1);
     expect(config.chattermost).toBeUndefined();
@@ -99,6 +100,8 @@ describe('configuration', () => {
     expect(issues({ ...base, ARDENT_STUDIO_CHATTERMOST_WEBHOOK_URL: 'https://chat.example.com/api/v4/posts' })).toEqual(['ARDENT_STUDIO_CHATTERMOST_WEBHOOK_URL']);
     expect(loadConfig({ ...base, ARDENT_STUDIO_CHATTERMOST_WEBHOOK_URL: 'https://chat.example.com/api/v4/webhooks/incoming/id/fixture-secret' }).chattermost).toBeDefined();
     expect(loadConfig({ ...base, ARDENT_STUDIO_MAX_BLOB_BYTES: '1048576' }).maxBlobBytes).toBe(1048576);
+    expect(issues({ ...base, ARDENT_STUDIO_MAX_HANDOFFS_PER_TASK: '0', ARDENT_STUDIO_MAX_HANDOFF_CHAIN: 'many' })).toEqual(['ARDENT_STUDIO_MAX_HANDOFFS_PER_TASK', 'ARDENT_STUDIO_MAX_HANDOFF_CHAIN']);
+    expect(loadConfig({ ...base, ARDENT_STUDIO_MAX_HANDOFFS_PER_TASK: '5', ARDENT_STUDIO_MAX_HANDOFF_CHAIN: '12' })).toMatchObject({ maxHandoffsPerTask: 5, maxHandoffChain: 12 });
   });
 
   it('reads optional native issuers for service tokens', () => {

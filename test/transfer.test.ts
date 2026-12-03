@@ -23,6 +23,14 @@ async function followed(options: { runtime?: boolean } = {}) {
   return { project, taskId, ardentId };
 }
 
+/** Random bytes that begin as a file of the type does: Ardent registers, and Studio imports, only bytes that match their type. */
+function payload(mime: 'image/png' | 'image/webp' | 'application/pdf', size: number): Uint8Array {
+  const bytes = new Uint8Array(randomBytes(size));
+  const head = { 'image/png': [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 'image/webp': [0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50], 'application/pdf': [0x25, 0x50, 0x44, 0x46, 0x2d] }[mime];
+  bytes.set(head);
+  return bytes;
+}
+
 function register(ardentId: string, name: string, mime: string, bytes: Uint8Array): string {
   const sha = ctx.magnus.addArtifact(bytes, mime);
   ctx.magnus.event(ardentId, 'artifact_registered', { artifact_id: `art-${sha.slice(0, 12)}`, name, mime, sha256: sha, size: bytes.byteLength });
@@ -35,8 +43,8 @@ const contentCalls = (sha: string) => ctx.magnus.calls.filter(call => call.path.
 describe('artifact transfer v2', () => {
   it('resumes a 20 MiB import after a restart at half way with Range and If-Range, verifies it and imports its renditions', async () => {
     const { project, ardentId } = await followed();
-    const bytes = new Uint8Array(randomBytes(20 * MIB));
-    const preview = new Uint8Array(randomBytes(4096));
+    const bytes = payload('image/png', 20 * MIB);
+    const preview = payload('image/webp', 4096);
     const previewSha = ctx.magnus.addArtifact(preview, 'image/webp');
     const sha = digest(bytes);
     ctx.magnus.renditions.set(sha, [
@@ -86,8 +94,8 @@ describe('artifact transfer v2', () => {
 
   it('marks a rendition it already stores as reused, so the sweep keeps it while the rows are written', async () => {
     const { project, ardentId } = await followed();
-    const bytes = new Uint8Array(randomBytes(64 * 1024));
-    const preview = new Uint8Array(randomBytes(2048));
+    const bytes = payload('image/png', 64 * 1024);
+    const preview = payload('image/webp', 2048);
     const previewSha = ctx.magnus.addArtifact(preview, 'image/webp');
     // The preview's bytes are already stored, unreferenced and old enough to be swept.
     await ctx.blobs.putBytes(preview, 'image/webp');
@@ -110,7 +118,7 @@ describe('artifact transfer v2', () => {
 
   it('starts over when the relay ignores the range, and still verifies the digest', async () => {
     const { ardentId } = await followed();
-    const bytes = new Uint8Array(randomBytes(3 * MIB));
+    const bytes = payload('application/pdf', 3 * MIB);
     const sha = digest(bytes);
     ctx.magnus.contentStall.set(sha, MIB);
     register(ardentId, 'Atlas.pdf', 'application/pdf', bytes);
@@ -123,6 +131,44 @@ describe('artifact transfer v2', () => {
     await waitFor(() => importOf(sha)?.state === 'imported', 5000);
     expect(contentCalls(sha)[1]!.headers.range).toBe(`bytes=${MIB}-`);
     expect(Buffer.from(await ctx.blobs.readBytes(sha)).equals(Buffer.from(bytes))).toBe(true);
+  });
+
+  it('imports only the types agents may register, and only bytes that are that type', async () => {
+    const { project, ardentId } = await followed();
+    const page = new TextEncoder().encode('<!doctype html><script>document.title = "x"</script>');
+    const asHtml = register(ardentId, 'Page.html', 'text/html', page);
+    await waitFor(() => importOf(asHtml)?.state === 'failed', 5000);
+    expect(importOf(asHtml)).toMatchObject({ error_code: 'UNSUPPORTED_TYPE', revision_id: null });
+    expect(ctx.blobs.get(asHtml)).toBeUndefined();
+
+    // The same kind of bytes under an image type: transferred and verified, then refused for what they are.
+    const disguised = new TextEncoder().encode('<!doctype html><script>document.title = "y"</script>');
+    const asPng = register(ardentId, 'Map.png', 'image/png', disguised);
+    await waitFor(() => importOf(asPng)?.state === 'failed', 5000);
+    expect(importOf(asPng)).toMatchObject({ error_code: 'CONTENT_MISMATCH', revision_id: null });
+    expect(ctx.store.review.deliverables(project.id)).toEqual([]);
+    const notes = ctx.store.room.messages(ctx.store.room.teamConversation(project.id)!.id).filter(message => message.kind === 'system').map(message => message.body_md);
+    expect(notes).toEqual([
+      expect.stringContaining('Page.html from Story Lead was not added to review: its declared type "text/html" is not one Studio imports.'),
+      expect.stringContaining('Map.png from Story Lead was not added to review: its content is not valid image/png.'),
+    ]);
+
+    // A rendition that is not what it says is left out; the original still arrives.
+    const bytes = payload('image/png', 4096);
+    const sha = digest(bytes);
+    const fake = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>');
+    const fakeSha = ctx.magnus.addArtifact(fake, 'image/webp');
+    const odd = payload('image/webp', 512);
+    const oddSha = ctx.magnus.addArtifact(odd, 'text/html');
+    ctx.magnus.renditions.set(sha, [
+      { sha256: sha, role: 'original', mime: 'image/png', size: bytes.byteLength, purpose: 'download', width: 64, height: 64, has_alpha: false },
+      { sha256: fakeSha, role: 'preview', mime: 'image/webp', size: fake.byteLength, purpose: 'display', width: 32, height: 32, has_alpha: false },
+      { sha256: oddSha, role: 'preview', mime: 'text/html', size: odd.byteLength, purpose: 'display', width: 32, height: 32, has_alpha: false },
+    ]);
+    register(ardentId, 'Tile.png', 'image/png', bytes);
+    await waitFor(() => importOf(sha)?.state === 'imported', 5000);
+    const [deliverable] = (await json(await ctx.call('GET', `/projects/${project.id}/deliverables`))).deliverables;
+    expect(deliverable.revisions[0].renditions.map((item: { sha256: string }) => item.sha256)).toEqual([sha]);
   });
 
   it('never records bytes that fail the digest', async () => {
@@ -141,7 +187,7 @@ describe('artifact transfer v2', () => {
 describe('artifacts from agents without transfer v2', () => {
   it('keep the whole download through the Magnus relay up to the blob limit, verified, without renditions', async () => {
     const { project, ardentId } = await followed({ runtime: false });
-    const bytes = new Uint8Array(randomBytes(20 * MIB));
+    const bytes = payload('image/png', 20 * MIB);
     const sha = register(ardentId, 'Poster.png', 'image/png', bytes);
     await waitFor(() => importOf(sha)?.state === 'imported', 10_000);
     expect(importOf(sha)).toMatchObject({ transfer: 'whole', received_bytes: 20 * MIB, resumes: 0, error_code: null });
@@ -157,7 +203,7 @@ describe('artifacts from agents without transfer v2', () => {
     // Studio read the profile as v2; it was downgraded since, so Magnus refuses the content read.
     expect((await ctx.conductor.runtimeOf('node1~lead')).artifact_transfer).toBe(2);
     ctx.magnus.runtime.set('node1~lead', { recovery: 0, lineage: 0, artifact_transfer: 1, version: '3.1.4' });
-    const bytes = new Uint8Array(randomBytes(3 * MIB));
+    const bytes = payload('image/png', 3 * MIB);
     const sha = register(ardentId, 'Atlas.png', 'image/png', bytes);
     await waitFor(() => importOf(sha)?.state === 'imported', 5000);
     expect(importOf(sha)).toMatchObject({ transfer: 'whole', attempts: 1, error_code: null });

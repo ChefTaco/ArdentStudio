@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 import type { z } from 'zod';
-import { ContentMismatchError, inspected } from '../../blobs/content.js';
+import { ContentMismatchError, inspected, RASTER_IMAGE_TYPES } from '../../blobs/content.js';
 import { BlobTooLargeError } from '../../blobs/store.js';
 import { cognitionComparisonSchema, fileIdSchema, sha256Schema, uploadMimeSchema, type blobQuerySchema, type listFilesQuerySchema, type uploadFileQuerySchema } from '../../shared/browser.js';
 import { actorOf, requireActive, requireProject, type RouteDeps } from '../deps.js';
@@ -8,7 +8,7 @@ import { ApiError, notFound } from '../errors.js';
 import type { createRouter } from '../routing.js';
 
 /** Types a preview (disposition=inline) is served as: raster images, which the CSP sandbox and nosniff keep inert. */
-const PREVIEW_MIME = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+const PREVIEW_MIME = RASTER_IMAGE_TYPES;
 
 /**
  * One `bytes=` range of a blob of `size` bytes: the inclusive byte offsets, 'unsatisfiable', or
@@ -53,6 +53,10 @@ export function fileRoutes(register: ReturnType<typeof createRouter>, deps: Rout
     const { name, purpose } = query as z.infer<typeof uploadFileQuerySchema>;
     const mime = uploadMimeSchema.safeParse((c.req.header('content-type') ?? '').split(';')[0]!.trim().toLowerCase());
     if (!mime.success) throw new ApiError(415, 'UNSUPPORTED_MEDIA_TYPE', 'This file type cannot be uploaded', { allowed: uploadMimeSchema.options });
+    // A portrait is shown as an image wherever the agent appears: raster types only.
+    if (purpose === 'avatar' && !RASTER_IMAGE_TYPES.has(mime.data)) {
+      throw new ApiError(415, 'UNSUPPORTED_MEDIA_TYPE', 'A portrait is a PNG, JPEG, WebP or GIF image', { allowed: [...RASTER_IMAGE_TYPES] });
+    }
     const declared = Number(c.req.header('content-length') ?? '0');
     if (declared > blobs.maxBytes) throw new ApiError(413, 'PAYLOAD_TOO_LARGE', `Files are limited to ${blobs.maxBytes} bytes`);
     const stream = c.req.raw.body;

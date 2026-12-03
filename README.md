@@ -83,6 +83,8 @@ when a required setting is missing or unsafe.
 | `ARDENT_STUDIO_PORT` | | `8097` | Listen port. |
 | `ARDENT_STUDIO_MAX_BLOB_BYTES` | | `67108864` | Largest stored file (64 MiB). |
 | `ARDENT_STUDIO_EVENT_RETENTION_DAYS` | | `30` | Event replay window; older cursors get `reset`. |
+| `ARDENT_STUDIO_MAX_HANDOFFS_PER_TASK` | | `20` | Hand-offs one agent turn may start itself (1 to 1000). Further ones are held for a person. |
+| `ARDENT_STUDIO_MAX_HANDOFF_CHAIN` | | `50` | Agent hand-offs that may follow from one task a person started, across every turn they cause (1 to 10000). Further ones are held for a person. See [docs/CONDUCTOR.md](docs/CONDUCTOR.md). |
 | `ARDENT_STUDIO_LOG_LEVEL` | | `info` | `debug`, `info`, `warn` or `error`. |
 | `ARDENT_STUDIO_INSTANCE_ID` | | `local` | This Studio in qualified execution references (`hx1:studio:<instance>:…`), such as its Hive Registry installation id. `[A-Za-z0-9._-]`, at most 96. See [docs/CONDUCTOR.md](docs/CONDUCTOR.md#execution-references). |
 | `OATHWEAVE_ISSUER` | yes | | Oathweave browser issuer (HTTPS). |

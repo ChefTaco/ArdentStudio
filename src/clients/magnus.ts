@@ -115,11 +115,19 @@ export const ARDENT_LINEAGE_CAPABILITY = { execution: 1 } as const;
 
 export interface AgentRefParts { nodeId: string; profile: string }
 const REF_PART = /^[A-Za-z0-9._-]{1,128}$/;
+/** A node ID or profile name that is safe as one URL path segment: `.` and `..` would address another Magnus route. */
+const isRefPart = (value: string | undefined): value is string => value !== undefined && REF_PART.test(value) && !/^\.+$/.test(value);
 
 export function parseAgentRef(ref: string): AgentRefParts {
   const [nodeId, profile, extra] = ref.split('~');
-  if (extra !== undefined || !nodeId || !profile || !REF_PART.test(nodeId) || !REF_PART.test(profile)) throw new MagnusError('Invalid agent reference', 400, 'INVALID_AGENT_REF');
+  if (extra !== undefined || !isRefPart(nodeId) || !isRefPart(profile)) throw new MagnusError('Invalid agent reference', 400, 'INVALID_AGENT_REF');
   return { nodeId, profile };
+}
+/** The Magnus path of a node's Ardent installation, or of one of its profiles. Parts are checked and encoded here. */
+function installationPath(nodeId: string, profile?: string): string {
+  if (!isRefPart(nodeId) || (profile !== undefined && !isRefPart(profile))) throw new MagnusError('Invalid agent reference', 400, 'INVALID_AGENT_REF');
+  const base = `/api/v1/ardent/installations/${encodeURIComponent(nodeId)}`;
+  return profile === undefined ? base : `${base}/profiles/${encodeURIComponent(profile)}`;
 }
 export function agentRef(nodeId: string, profile: string): string {
   return `${nodeId}~${profile}`;
@@ -350,8 +358,8 @@ export class MagnusClient {
   }
 
   async getInstallation(nodeId: string, context: CallContext = {}): Promise<MagnusArdentInstallation> {
-    if (!REF_PART.test(nodeId)) throw new MagnusError('Invalid node ID', 400, 'INVALID_AGENT_REF');
-    return magnusArdentInstallationSchema.parse(await this.json('GET', `/api/v1/ardent/installations/${nodeId}`, context));
+    if (!isRefPart(nodeId)) throw new MagnusError('Invalid node ID', 400, 'INVALID_AGENT_REF');
+    return magnusArdentInstallationSchema.parse(await this.json('GET', installationPath(nodeId), context));
   }
 
   /** Read an allow-listed Ardent management resource through Magnus. */
@@ -360,7 +368,7 @@ export class MagnusClient {
     const query = new URLSearchParams();
     for (const [key, value] of Object.entries(context.query ?? {})) if (value !== undefined) query.set(key, String(value));
     const suffix = query.size ? `?${query}` : '';
-    return this.json('GET', `/api/v1/ardent/installations/${nodeId}/profiles/${profile}/${resource}${suffix}`, context);
+    return this.json('GET', `${installationPath(nodeId, profile)}/${resource}${suffix}`, context);
   }
 
   /** A Lucent operator read (studio >= 7). Lucent answers it with its own JSON, which the caller validates. */
@@ -371,7 +379,7 @@ export class MagnusClient {
     const query = new URLSearchParams();
     for (const [key, value] of Object.entries(context.query ?? {})) if (value !== undefined) query.set(key, String(value));
     const suffix = query.size ? `?${query}` : '';
-    return this.json('GET', `/api/v1/ardent/installations/${nodeId}/profiles/${profile}/${resource}${suffix}`, context);
+    return this.json('GET', `${installationPath(nodeId, profile)}/${resource}${suffix}`, context);
   }
 
   /** A Lucent operator action (studio >= 7), checked against the body Magnus accepts. */
@@ -414,7 +422,7 @@ export class MagnusClient {
   async artifactStream(ref: string, sha256: string, context: CallContext = {}): Promise<{ body: ReadableStream<Uint8Array>; size: number | undefined }> {
     const { nodeId, profile } = parseAgentRef(ref);
     if (!/^[a-f0-9]{64}$/.test(sha256)) throw new MagnusError('Invalid artifact ID', 400, 'VALIDATION_ERROR');
-    const response = await this.send('GET', `/api/v1/ardent/installations/${nodeId}/profiles/${profile}/artifacts/${sha256}`, context,
+    const response = await this.send('GET', `${installationPath(nodeId, profile)}/artifacts/${sha256}`, context,
       undefined, { accept: 'application/octet-stream' }, 0);
     if (!response.ok || !response.body) await this.fail(response);
     const length = Number(response.headers.get('content-length') ?? '');
@@ -427,7 +435,7 @@ export class MagnusClient {
     const payload: Record<string, unknown> = { action };
     if (input.target !== undefined) payload.target = input.target;
     if (input.body !== undefined) payload.body = input.body;
-    return this.json('POST', `/api/v1/ardent/installations/${nodeId}/profiles/${profile}/action`, context, payload);
+    return this.json('POST', `${installationPath(nodeId, profile)}/action`, context, payload);
   }
 
   /** A direct task. The prompt is at most 16000 characters; the idempotency key is a UUID; a session (studio >= 1) carries the conversation. */
@@ -454,7 +462,7 @@ export class MagnusClient {
   /** Send a prepared submission exactly as it was serialized. */
   async submitPrepared(ref: string, submission: Pick<PreparedSubmission, 'request'>, context: CallContext = {}) {
     const { nodeId, profile } = parseAgentRef(ref);
-    return ardentTaskAdmissionSchema.parse(await this.json('POST', `/api/v1/ardent/installations/${nodeId}/profiles/${profile}/action`, context, new SerializedBody(submission.request)));
+    return ardentTaskAdmissionSchema.parse(await this.json('POST', `${installationPath(nodeId, profile)}/action`, context, new SerializedBody(submission.request)));
   }
 
   async cancelTask(ref: string, taskId: string, context: CallContext = {}): Promise<unknown> {
@@ -531,7 +539,7 @@ export class MagnusClient {
       headers.range = `bytes=${options.from}-`;
       if (options.ifRange) headers['if-range'] = options.ifRange;
     }
-    const response = await this.send('GET', `/api/v1/ardent/installations/${nodeId}/profiles/${profile}/artifacts/${sha(sha256)}/content`, options, undefined, headers, 0);
+    const response = await this.send('GET', `${installationPath(nodeId, profile)}/artifacts/${sha(sha256)}/content`, options, undefined, headers, 0);
     if ((response.status !== 200 && response.status !== 206) || !response.body) await this.fail(response);
     const digest = response.headers.get('x-content-sha256') ?? /^"([a-f0-9]{64})"$/.exec(response.headers.get('etag') ?? '')?.[1] ?? undefined;
     const length = response.headers.has('content-length') ? Number(response.headers.get('content-length')) : NaN;
@@ -612,7 +620,7 @@ export class MagnusClient {
   async *streamTask(ref: string, taskId: string, options: CallContext & { after?: number } = {}): AsyncGenerator<SseEvent> {
     const { nodeId, profile } = parseAgentRef(ref);
     const query = options.after !== undefined ? `?after=${options.after}` : '';
-    const response = await this.send('GET', `/api/v1/ardent/installations/${nodeId}/profiles/${profile}/tasks/${uuid(taskId)}/stream${query}`,
+    const response = await this.send('GET', `${installationPath(nodeId, profile)}/tasks/${uuid(taskId)}/stream${query}`,
       options, undefined, { accept: 'text/event-stream' }, 0);
     if (!response.ok || !response.body) await this.fail(response);
     yield* parseSseStream(response.body!, sseOptions(options.signal));

@@ -6,6 +6,9 @@ import type { UPLOAD_MIME_TYPES } from '../shared/browser.js';
 
 export type UploadMime = typeof UPLOAD_MIME_TYPES[number];
 
+/** Raster image types: the ones a preview is served as and a portrait may be. SVG is a document that can carry script. */
+export const RASTER_IMAGE_TYPES: ReadonlySet<string> = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+
 export class ContentMismatchError extends Error {
   override name = 'ContentMismatchError';
   constructor(readonly mime: string) { super(`The file content is not valid ${mime}`); }
@@ -90,4 +93,10 @@ export function inspected(body: ReadableStream<Uint8Array>, mime: UploadMime): R
     transform(chunk, controller) { inspector.write(chunk); controller.enqueue(chunk); },
     flush() { inspector.end(); },
   }));
+}
+
+/** How much of a stored file of this type an inspector needs: its first bytes, or all of it (undefined). */
+export function inspectedBytes(mime: UploadMime): number | undefined {
+  if (MAGIC[mime]) return 16;
+  return mime === 'application/json' || mime === 'image/svg+xml' ? undefined : TEXT_PROBE_BYTES;
 }

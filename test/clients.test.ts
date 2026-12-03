@@ -166,6 +166,22 @@ describe('Magnus client', () => {
   it('parses agent references strictly', () => {
     expect(parseAgentRef('node-1~lead_2')).toEqual({ nodeId: 'node-1', profile: 'lead_2' });
     for (const bad of ['node1', 'node1~', '~lead', 'a~b~c', 'node/1~lead', '../x~y']) expect(() => parseAgentRef(bad), bad).toThrow();
+    // A part of only dots would be a path segment that leaves the profile's routes.
+    for (const bad of ['..~..', '.~lead', 'node1~..', '...~lead', 'node1~.']) expect(() => parseAgentRef(bad), bad).toThrow();
+    expect(parseAgentRef('node.1~lead.v2')).toEqual({ nodeId: 'node.1', profile: 'lead.v2' });
+  });
+
+  it('never builds a Magnus URL from a reference part that is only dots', async () => {
+    const { calls, fetcher } = recorder(() => Response.json({ success: true, data: {} }));
+    const client = new MagnusClient({ baseUrl: 'https://magnus.example.com', tokens: fixedTokens, fetch: fetcher });
+    // Unchecked, these would be normalized to /api/v1/ardent/skills and /api/v1/ardent, outside any profile.
+    await expect(client.skills('..~..')).rejects.toMatchObject({ code: 'INVALID_AGENT_REF' });
+    await expect(client.action('..~lead', 'session-open', { body: {} })).rejects.toMatchObject({ code: 'INVALID_AGENT_REF' });
+    await expect(client.getInstallation('..')).rejects.toMatchObject({ code: 'INVALID_AGENT_REF' });
+    await expect(client.studioLevel('.')).rejects.toMatchObject({ code: 'INVALID_AGENT_REF' });
+    expect(calls).toEqual([]);
+    await client.skills('node.1~lead.v2').catch(() => undefined);
+    expect(calls[0]!.url).toBe('https://magnus.example.com/api/v1/ardent/installations/node.1/profiles/lead.v2/skills');
   });
 
   it('sends prepared submissions byte for byte, with `execution` only when given', async () => {

@@ -4,6 +4,47 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Security
+
+- Agents follow project membership. The `/agents/{agentRef}/…` routes (presentation, drafts, preview,
+  development records and comments, Cognitive Lab reads) now need a role in at least one project where
+  the agent holds a role: viewer to read, editor to change its presentation, run a preview or comment
+  on a development record. An agent that works only in projects limited to members the caller is not
+  one of answers 404, and cannot be given a role (`PUT …/team/draft`, `POST …/team/validate`) or asked
+  for a team proposal from another project (403 `AGENT_RESTRICTED`). An agent without any role, such
+  as one New Agent just created, and Studio admins are unaffected. **Upgrade note:** nothing to
+  migrate. People who used Agent Studio on an agent of a members-only project they do not belong to
+  lose that access; add them to the project, or give the agent a role in a project they can see.
+  Roles saved before the upgrade are kept.
+
+- Agent hand-offs are limited without a person. Studio starts at most 20 hand-offs from one agent turn
+  and at most 50 agent hand-offs that follow from one task a person started; the next one is held with
+  a note in the conversation, and a person assigns the work from the Tasks drawer. A task a person
+  starts counts from zero again. `ARDENT_STUDIO_MAX_HANDOFFS_PER_TASK` and
+  `ARDENT_STUDIO_MAX_HANDOFF_CHAIN` change the limits. **Upgrade note:** no action needed; a team that
+  relies on longer unattended chains raises `ARDENT_STUDIO_MAX_HANDOFF_CHAIN`.
+
+- PDF text for project knowledge is read in a worker thread with a memory limit (512 MiB), a deadline
+  (120 seconds) and a page limit (5,000 pages), so one file cannot stall or exhaust the service. A PDF
+  beyond a limit is stored, downloadable and reported as `unsupported` with the reason; it is not
+  retried. Text extracted from other PDFs is unchanged. No action needed.
+
+- An agent reference whose node or profile part is only dots (`.`, `..`) is refused, and reference
+  parts are URL-encoded when Studio builds a Magnus URL, so a reference can only address its own
+  profile's routes. Such references never named a real agent. No action needed.
+
+- The media type an agent declares for a deliverable is checked like an upload's: only the types
+  Ardent registers are imported (Markdown, plain text, CSV, JSON, SVG, PNG, JPEG, WebP, PDF, DOCX) and
+  the bytes must be that type. Anything else is not added to review and the conversation says why
+  (`error_code` `UNSUPPORTED_TYPE` or `CONTENT_MISMATCH`); a preview rendition that fails the check is
+  left out. Ardent applies the same rules when an agent registers a file, so imports from released
+  agents are unchanged.
+- A portrait file is a raster image. Uploads with `purpose=avatar` take PNG, JPEG, WebP and GIF
+  (415 `UNSUPPORTED_MEDIA_TYPE` for SVG and other types), and a new `avatar_file_id` must name one.
+  **Upgrade note:** an SVG portrait saved earlier stays in place until it is replaced.
+
 ## [0.12.0] - 2026-12-02
 
 - Pin the published Magnus 4.4.0 service contract for isolated previews. The suite can now invoke `migrate --backup-dir` on the stopped Studio store to verify a database and blob backup before applying schema changes.

@@ -293,6 +293,56 @@ describe('agent requests', () => {
     expect((mapper!.body as { mission: { acceptance_criteria: string[] } }).mission.acceptance_criteria).toEqual(['Complete: Draw the three regions as an SVG map.']);
   });
 
+  it('holds a hand-off for a person once one turn has started its limit of them', async () => {
+    const { project, team } = await room({ conductor: { maxHandoffsPerTask: 2 } });
+    const posted = await post(team.id, { body_md: '@writer draft the regions.' });
+    const [writer] = await ctx.magnus.submitted(1);
+    await followed(posted.tasks[0].id);
+    for (const region of ['Fenmarch', 'Saltreach', 'the Drowned Steps']) ctx.magnus.event(writer!.id, 'team_handoff', { to_role: 'mapper', objective: `Draw ${region}.` });
+    await waitFor(() => studioTask(posted.tasks[0].id).ardent.event_cursor === 3);
+    expect(ctx.store.tasks.list(project.id).filter(task => task.source.from_task === posted.tasks[0].id).map(task => task.title)).toEqual(['Draw Fenmarch.', 'Draw Saltreach.']);
+    const held = ctx.store.room.messages(team.id).filter(message => message.kind === 'system');
+    expect(held).toHaveLength(1);
+    expect(held[0]!.body_md).toContain('Worldbuilder asked to hand work to Cartographer (Draw the Drowned Steps.). Studio starts at most 2 hand-offs from one turn, so it is holding this one for a person.');
+    expect(held[0]!.links).toMatchObject({ task_id: posted.tasks[0].id, handoff: { from_role: 'writer', to_role: 'mapper', allowed: false } });
+  });
+
+  it('stops two agents handing the same work back and forth, and counts again when a person starts a task', async () => {
+    ctx = await createTestContext({ conductor: { maxHandoffChain: 3 } });
+    const project = await createProject(ctx);
+    await publishTeam(ctx, project.id, {
+      roles: [teamRole('writer', 'Worldbuilder', 'node1~scout', { coordinator: true }), teamRole('mapper', 'Cartographer', 'node2~mapper')],
+      // A revise loop: the one hand-off cycle a team may publish.
+      relationships: [{ from: 'mapper', to: 'writer', type: 'reports_to' }, { from: 'writer', to: 'mapper', type: 'hands_off_to', stage: 'create' }, { from: 'mapper', to: 'writer', type: 'hands_off_to', stage: 'revise' }],
+    });
+    const team = await json(await ctx.call('POST', `/projects/${project.id}/conversations`, { body: { kind: 'team' } }));
+    await post(team.id, { body_md: '@writer draft the regions.' });
+    const handoffs = () => ctx.store.tasks.list(project.id).filter(task => typeof task.source.handoff_from === 'string');
+    const done = { state: 'completed', result: JSON.stringify({ outcome: 'partial', summary: 'Passed on.' }) };
+    // Each turn hands the work to the other agent and finishes: writer, mapper, writer, mapper.
+    for (let turn = 1; turn <= 4; turn++) {
+      const ardent = (await ctx.magnus.submitted(turn))[turn - 1]!;
+      const task = await waitFor(() => ctx.store.tasks.list(project.id).find(item => item.ardent.task_id === ardent.id));
+      await followed(task.id);
+      ctx.magnus.event(ardent.id, 'team_handoff', { to_role: turn % 2 ? 'mapper' : 'writer', objective: `Pass ${turn}.` });
+      await waitFor(() => studioTask(task.id).ardent.event_cursor >= 1);
+      ctx.magnus.finish(ardent.id, done);
+      await waitFor(() => studioTask(task.id).state === 'completed');
+    }
+    expect(handoffs().map(task => task.title)).toEqual(['Pass 1.', 'Pass 2.', 'Pass 3.']);
+    const held = ctx.store.room.messages(team.id).filter(message => message.kind === 'system');
+    expect(held.map(message => message.body_md)).toEqual([expect.stringContaining('(Pass 4.). Agents have handed this work on 3 times since a person last started it (the limit is 3), so Studio is holding this one for a person.')]);
+    expect(ctx.magnus.tasks.size).toBe(4);
+
+    // A task a person starts is a new chain.
+    await post(team.id, { body_md: '@writer carry on.' });
+    const again = (await ctx.magnus.submitted(5))[4]!;
+    const next = await waitFor(() => ctx.store.tasks.list(project.id).find(item => item.ardent.task_id === again.id));
+    await followed(next.id);
+    ctx.magnus.event(again.id, 'team_handoff', { to_role: 'mapper', objective: 'Pass 5.' });
+    await waitFor(() => handoffs().some(task => task.title === 'Pass 5.'));
+  });
+
   it('turns a question into a clarification whose answer continues the same session', async () => {
     const { project, team } = await room();
     const posted = await post(team.id, { body_md: 'Outline it.' });

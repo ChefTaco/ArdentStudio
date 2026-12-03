@@ -7,6 +7,10 @@ import { trimTrailingSlashes } from './url.js';
 export const DEFAULT_PORT = 8097;
 export const DEFAULT_MAX_BLOB_BYTES = 64 * 1024 * 1024;
 export const DEFAULT_EVENT_RETENTION_DAYS = 30;
+/** Hand-offs one agent turn may start itself; see the conductor. */
+export const DEFAULT_MAX_HANDOFFS_PER_TASK = 20;
+/** Agent hand-offs that may follow from one task a person started; see the conductor. */
+export const DEFAULT_MAX_HANDOFF_CHAIN = 50;
 /** The Studio instance in qualified execution references when none is configured. */
 export const DEFAULT_STUDIO_INSTANCE_ID = 'local';
 /** An execution-reference instance: what `hx1:studio:<instance>:…` allows. */
@@ -26,6 +30,10 @@ export interface Config {
   dataDir: string;
   maxBlobBytes: number;
   eventRetentionDays: number;
+  /** ARDENT_STUDIO_MAX_HANDOFFS_PER_TASK: hand-offs one agent turn may start before a person decides. */
+  maxHandoffsPerTask: number;
+  /** ARDENT_STUDIO_MAX_HANDOFF_CHAIN: agent hand-offs that may follow from one task a person started. */
+  maxHandoffChain: number;
   logLevel: 'debug' | 'info' | 'warn' | 'error';
   /** ARDENT_STUDIO_INSTANCE_ID: this Studio in qualified execution references (`hx1:studio:<instance>:…`). */
   studioInstanceId: string;
@@ -57,6 +65,8 @@ export const ENV_CATALOG: ReadonlyArray<{ name: string; required: boolean; secre
   { name: 'ARDENT_STUDIO_PORT', required: false, secret: false, description: `Listen port. Default ${DEFAULT_PORT}.` },
   { name: 'ARDENT_STUDIO_MAX_BLOB_BYTES', required: false, secret: false, description: 'Largest stored file in bytes. Default 67108864 (64 MiB).' },
   { name: 'ARDENT_STUDIO_EVENT_RETENTION_DAYS', required: false, secret: false, description: 'Days of project events kept for stream replay. Default 30.' },
+  { name: 'ARDENT_STUDIO_MAX_HANDOFFS_PER_TASK', required: false, secret: false, description: `Hand-offs one agent turn may start itself; further ones are held for a person. 1 to 1000. Default ${DEFAULT_MAX_HANDOFFS_PER_TASK}.` },
+  { name: 'ARDENT_STUDIO_MAX_HANDOFF_CHAIN', required: false, secret: false, description: `Agent hand-offs that may follow from one task a person started, across every turn they cause; further ones are held for a person. 1 to 10000. Default ${DEFAULT_MAX_HANDOFF_CHAIN}.` },
   { name: 'ARDENT_STUDIO_LOG_LEVEL', required: false, secret: false, description: 'debug, info, warn or error. Default info.' },
   { name: 'ARDENT_STUDIO_INSTANCE_ID', required: false, secret: false, description: 'This Studio in qualified execution references (hx1:studio:<instance>:...), such as its Hive Registry installation id. [A-Za-z0-9._-], at most 96. Default local.' },
   { name: 'OATHWEAVE_ISSUER', required: true, secret: false, description: 'Oathweave browser issuer (HTTPS).' },
@@ -186,6 +196,8 @@ export function loadConfig(env: Env = process.env): Config {
     dataDir: dataRaw ? resolve(dataRaw) : '',
     maxBlobBytes: numeric('ARDENT_STUDIO_MAX_BLOB_BYTES', DEFAULT_MAX_BLOB_BYTES, 1024, 1024 * 1024 * 1024),
     eventRetentionDays: numeric('ARDENT_STUDIO_EVENT_RETENTION_DAYS', DEFAULT_EVENT_RETENTION_DAYS, 1, 3650),
+    maxHandoffsPerTask: numeric('ARDENT_STUDIO_MAX_HANDOFFS_PER_TASK', DEFAULT_MAX_HANDOFFS_PER_TASK, 1, 1000),
+    maxHandoffChain: numeric('ARDENT_STUDIO_MAX_HANDOFF_CHAIN', DEFAULT_MAX_HANDOFF_CHAIN, 1, 10_000),
     logLevel: logLevel as Config['logLevel'],
     studioInstanceId,
     oathweave: { issuer, jwksUrl, userinfoUrl, tokenUrl, identities, nativeIssuers },

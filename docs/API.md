@@ -139,6 +139,20 @@ person holding `ardentstudio:agents:admin`, can limit it to listed members with
   to people who can see a project that references them (or when an agent portrait uses them), agent
   role lists and `?agentRef=` show only visible projects, `GET /agents/operations/:id` of a project
   operation needs its project, and `project_id` on `POST /agents` and template deploys needs editor.
+- Agents follow their projects. Every `/agents/:ref/…` route needs a role in at least one project
+  where the agent holds a role, in the published or the draft team: `viewer` for reads and for the
+  caller's own draft, `editor` for `PUT …/presentation`, `POST …/preview` and
+  `POST …/development/:recordId/comments` (the contract publishes it as `x-agent-role`,
+  `agentRoleOf()` in `browser.ts`). An agent that holds roles only in projects the caller cannot see
+  answers `404 NOT_FOUND`; too low a role answers `403 PROJECT_ROLE_REQUIRED`. An agent that holds no
+  role anywhere (one New Agent just created, or one nobody has assigned) is open to the route's
+  permissions alone, and a Studio admin passes everywhere. `GET /agents` still lists every profile
+  Magnus manages, with only the roles of visible projects.
+- Such an agent cannot be given a role or asked for a proposal either: `PUT /projects/:id/team/draft`,
+  `POST …/team/validate` with a `body` and `POST …/team/propose` with `agent_ref` answer
+  `403 AGENT_RESTRICTED` (`details.agents`) for an agent that holds roles only in projects the caller
+  cannot see. A member of one of its projects, or an administrator, can assign it. Roles saved
+  earlier are kept.
 - Studio has no route that queries HiveMem knowledge for people. A project's workspace is owned by
   Studio's HiveMem service identity, and HiveMem limits it to its own members; Studio does not add people
   to it.
@@ -201,7 +215,9 @@ Upload the raw bytes with their `Content-Type` (`text/markdown`, `text/plain`, `
 `ARDENT_STUDIO_MAX_BLOB_BYTES`. The bytes must be what the type says, checked as they arrive and before
 anything is stored: PNG, JPEG, GIF, WebP, PDF and DOCX by their leading bytes, JSON must parse (up to
 8 MiB; larger JSON must be UTF-8), SVG must contain an `<svg>` element, and plain text, Markdown and CSV
-must not contain NUL bytes (any encoding is accepted). A mismatch answers `422 CONTENT_MISMATCH`. Bytes are
+must not contain NUL bytes (any encoding is accepted). A mismatch answers `422 CONTENT_MISMATCH`. A file
+uploaded with `purpose=avatar` is a raster image (PNG, JPEG, WebP or GIF; anything else answers
+`415 UNSUPPORTED_MEDIA_TYPE`). Bytes are
 stored by SHA-256 and served only through a file that references them, always as
 `application/octet-stream` attachments (the recorded type is in `X-Blob-Mime`).
 
@@ -218,7 +234,9 @@ the current or draft team names the file. Message attachments that named it stay
 `purpose=reference` files are synced into the project's HiveMem workspace as one knowledge source
 per file (`source_id` `ardentstudio:file:<file id>`, revision = the file's SHA-256), preview first,
 then apply. `knowledge.state` is `pending`, `indexing`, `indexed`, `failed` (retried with backoff,
-or `POST /files/:id/reindex`) or `unsupported` (images, and DOCX, whose text extraction is not available yet).
+or `POST /files/:id/reindex`) or `unsupported` (images, and DOCX, whose text extraction is not available yet). PDF text is read in a worker
+thread with its own memory limit (512 MiB), a deadline (120 seconds) and a page limit (5,000 pages); a PDF
+beyond one of them is `unsupported` with the reason and stays downloadable.
 Attachments and avatars are `not_indexed`.
 
 ### Links
@@ -370,7 +388,8 @@ roles they hold. When Magnus is unavailable the list is empty and `magnus.state`
 
 Agent Studio (`:ref` is `<nodeId>~<profile>`):
 
-- **Presentation** is Studio-only: display name, portrait preset or an `avatar` file.
+- **Presentation** is Studio-only: display name, portrait preset or an `avatar` file. A new `avatar_file_id`
+  names a raster image; an SVG portrait saved by an earlier release stays until it is replaced.
 - **Drafts.** Each person has one draft per agent: `soul`, `identity`, `skills_enabled` (the complete
   enabled set) and `model`, with the `base` revisions it was made from. Omitted soul and identity
   revisions are read from the agent through Magnus when the draft is saved, and the configuration
@@ -581,7 +600,10 @@ receives as data):
   after a restart with `Range`, and the revision's `renditions` (the original first, then previews
   and model inputs: `{role, sha256, mime, size, purpose, width, height, has_alpha}`) are imported
   with it; older agents keep the whole download up to `ARDENT_STUDIO_MAX_BLOB_BYTES`
-  ([CONDUCTOR.md](CONDUCTOR.md#artifact-imports)). An import
+  ([CONDUCTOR.md](CONDUCTOR.md#artifact-imports)). The type is the agent's claim, so it is checked
+  like an upload: only the types Ardent registers are imported (Markdown, plain text, CSV, JSON, SVG,
+  PNG, JPEG, WebP, PDF, DOCX; `error_code` `UNSUPPORTED_TYPE` otherwise) and the bytes must be that
+  type (`CONTENT_MISMATCH`); a rendition that fails either check is left out. An import
   reports `received_bytes`, `transfer` (`range` or `whole`), `resumes` and `error_code`; progress
   arrives as `artifact.import.progress`, state changes as `artifact.import.updated`.
 - **Deliverables.** A registration that revises an earlier file (`supersedes_sha256`), comes from a
