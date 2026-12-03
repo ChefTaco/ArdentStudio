@@ -6,7 +6,7 @@ import { MagnusError } from '../../clients/magnus.js';
 import { Definition, Turn, TurnResult, digest, promptFor, report, revisionFor, schedule } from '../../evaluations/experiment.js';
 import { effectiveTemplateDefinition } from '../../templates/definition.js';
 import { blindGradeRequestSchema, evaluationCaseInputSchema, experimentRequestSchema } from '../../shared/browser.js';
-import { actorOf, requireActive, requireProject, type AppDeps } from '../deps.js';
+import { actorOf, personOf, requireActive, requireProject, type AppDeps } from '../deps.js';
 import { ApiError, notFound } from '../errors.js';
 import type { createRouter } from '../routing.js';
 
@@ -124,7 +124,7 @@ export function experimentRoutes(register: ReturnType<typeof createRouter>, { st
     const incomplete = (issue: string) => finish({ state: 'incomplete', answer: null, input_tokens: null, output_tokens: null,
       queue_ms: null, runtime_ms: null, finished_ms: clock(), attempts: null, model_requests: [], issue });
     const profile = revisionFor(definition, t);
-    const context = { actingSubject: actor.subject };
+    const context = { person: personOf(principal) };
     if (t.ardent_id) {
       const task = await magnus.task(profile.agent_ref, t.ardent_id, context);
       if (task.state !== 'running' && task.state !== 'queued') {

@@ -5,6 +5,7 @@
 // proposal is stored with a ready-to-send draft body; nothing is applied, a person decides.
 import { z } from 'zod';
 import type { AgentDirectory } from '../agents/directory.js';
+import type { PersonToken } from '../auth/person-token.js';
 import type { ArdentContextItem } from '../clients/magnus.js';
 import { ARDENT_CONTEXT_ITEMS_MAX_BYTES } from '../clients/magnus.js';
 import type { Conductor, ModeRequest, TaskModeHandler } from '../conductor/conductor.js';
@@ -218,7 +219,7 @@ export class TeamProposer implements TaskModeHandler {
   }
 
   /** Ask for a proposal. Throws ProposalError when it cannot be asked. */
-  async propose(project: Project, input: { agentRef?: string | undefined; actor: AuditActor; actingSubject?: string | undefined; idempotencyKey?: string | undefined }): Promise<TeamProposalRecord> {
+  async propose(project: Project, input: { agentRef?: string | undefined; actor: AuditActor; person?: PersonToken | undefined; idempotencyKey?: string | undefined }): Promise<TeamProposalRecord> {
     const open = this.store.proposals.open(project.id);
     if (open.length) throw new ProposalError('A team proposal is already being prepared', 409, 'PROPOSAL_IN_PROGRESS', { proposal_id: open[0]!.id });
     const current = this.store.team.current(project.id);
@@ -227,7 +228,7 @@ export class TeamProposer implements TaskModeHandler {
     const coordinator = team?.body.roles.find(role => role.coordinator && role.agent_ref);
     const agentRef = input.agentRef ?? coordinator?.agent_ref ?? undefined;
     if (!agentRef) throw new ProposalError('Bind a coordinator or choose an agent to propose the team', 409, 'NO_COORDINATOR');
-    const list = await this.agents.list({ actingSubject: input.actingSubject });
+    const list = await this.agents.list({ person: input.person });
     if (list.magnus.state !== 'ok') throw new ProposalError(`Magnus is unavailable: ${list.magnus.error ?? 'no answer'}`, 503, 'MAGNUS_UNAVAILABLE');
     const agent = list.agents.find(item => item.agent_ref === agentRef);
     if (!agent) throw new ProposalError('Magnus does not manage this agent', 422, 'UNKNOWN_AGENT', { agent_ref: agentRef });

@@ -10,6 +10,8 @@ import {
   ardentAgentOperationSchema, ARDENT_SERVICE_CAN_RESTART, type LucentAction, ardentTaskDoneEventSchema, ardentTaskJournalEventSchema, ardentTaskTextEventSchema, MagnusError, parseAgentRef,
   type MagnusAgentOperation,
 } from '../../clients/magnus.js';
+import type { PersonToken } from '../../auth/person-token.js';
+import { DelegationError } from '../../clients/token-exchange.js';
 import { ARDENT_FINISHED } from '../../conductor/follower.js';
 import type { AgentDraft } from '../../db/repos/agents.js';
 import type { AgentTemplateBody } from '../../db/repos/templates.js';
@@ -21,7 +23,7 @@ import {
   type cognitionStudySchema, type cognitionCursorSchema, type applyRequestSchema, type applyResultSchema, type createDevelopmentCommentRequestSchema, type developmentQuerySchema, type installSkillRequestSchema, type newAgentRequestSchema,
   type previewRequestSchema, type putAgentDraftRequestSchema, type putPresentationRequestSchema,
 } from '../../shared/browser.js';
-import { actorOf, requireProject, requireProjectRole, type RouteDeps } from '../deps.js';
+import { actorOf, personOf, requireProject, requireProjectRole, type RouteDeps } from '../deps.js';
 import { emberpathRefusal, forgetEmberpathKey } from '../emberpath-key.js';
 import { ApiError, notFound } from '../errors.js';
 import type { createRouter } from '../routing.js';
@@ -32,6 +34,8 @@ const ACTIVE = ['queued', 'running', 'pausing', 'paused'];
 /** What Magnus's refusals of an agent change mean for the person applying it. */
 const APPLY_REFUSALS: Readonly<Record<string, string>> = {
   ACTING_ADMIN_REQUIRED: 'Magnus applies agent changes only for a Magnus ADMIN. Ask an ADMIN to apply this draft.',
+  // A Magnus that still reads the acting-subject header answers this for a person without a link. A current one
+  // refuses that person's delegated token with 403 FORBIDDEN and its own sentence.
   ACTING_SUBJECT_UNLINKED: 'Your sign-in is not linked to a Magnus account, so Magnus cannot apply changes for you.',
   CONFIG_PATH_FORBIDDEN: 'Magnus refused a configuration change outside the settings Studio may change.',
   CONFLICT: 'The agent changed since this draft was saved. Reload the agent and save the draft again.',
@@ -67,6 +71,8 @@ function requireRef(value: string | undefined): string {
 
 /** Magnus refusals keep their meaning; anything else is Magnus being unreachable. */
 function magnusError(error: unknown, upgradeCode = 'AGENT_UPGRADE_REQUIRED'): never {
+  // Not Magnus's answer: Oathweave would not let Studio act for this person. The message says what to do.
+  if (error instanceof DelegationError) throw new ApiError(error.status, error.code, error.message);
   if (error instanceof MagnusError) {
     const refused = emberpathRefusal(error);
     if (refused) throw refused;
@@ -122,7 +128,7 @@ export function agentStudioRoutes(register: ReturnType<typeof createRouter>, dep
       accepted = await magnus.createAgent({ nodeId: input.node_id, profile: input.profile, ...(input.api_port !== undefined ? { apiPort: input.api_port } : {}),
         soul_md: soul, identity_md: identity, model: input.model, skills, hivemem: true,
         ...(input.artifacts_max_bytes !== undefined ? { artifacts_max_bytes: input.artifacts_max_bytes } : {}),
-        ...(input.emberpath_client_key !== undefined ? { emberpath_client_key: input.emberpath_client_key } : {}) }, { actingSubject: actor.subject });
+        ...(input.emberpath_client_key !== undefined ? { emberpath_client_key: input.emberpath_client_key } : {}) }, { person: personOf(principal) });
     } catch (error) { magnusError(error); } finally { forgetEmberpathKey(input); }
     const record = store.tx(() => {
       const created = store.agents.recordOperation({ id: accepted.operationId, agentRef: ref, projectId: project?.id ?? null, roleKey: input.role_key ?? null, createdBy: actor.userId });
@@ -177,12 +183,12 @@ export function agentStudioRoutes(register: ReturnType<typeof createRouter>, dep
     for (const kind of ['soul', 'identity'] as const) {
       if (input.draft[kind] === undefined || base[`${kind}_revision`]) continue;
       try {
-        base[`${kind}_revision`] = (await magnus.identity(ref, kind, { actingSubject: actor.subject })).revision;
+        base[`${kind}_revision`] = (await magnus.identity(ref, kind, { person: personOf(principal) })).revision;
       } catch { /* Saved without a base: Apply will ask for one rather than guess. */ }
     }
     if ((input.draft.skills_enabled !== undefined || input.draft.model !== undefined) && !base.config_revision) {
       try {
-        base.config_revision = (await magnus.config(ref, { actingSubject: actor.subject })).revision;
+        base.config_revision = (await magnus.config(ref, { person: personOf(principal) })).revision;
       } catch { /* Reading the configuration needs a Magnus ADMIN; Apply reports CONFIG_REVISION_REQUIRED without it. */ }
     }
     const saved = store.tx(() => {
@@ -219,7 +225,7 @@ export function agentStudioRoutes(register: ReturnType<typeof createRouter>, dep
     try {
       sessionId = (await magnus.openSession(ref, { key: `studio-preview:${actor.userId}`, context: 'preview', ...(input.new_session ? { reset: true } : {}) })).id;
       taskId = (await magnus.submitPreview(ref, { prompt: input.prompt, ...(Object.keys(overrides).length ? { overrides } : {}), session_id: sessionId,
-        ...(key ? { idempotency_key: `studio-preview:${key}` } : {}) }, { actingSubject: actor.subject })).task_id;
+        ...(key ? { idempotency_key: `studio-preview:${key}` } : {}) }, { person: personOf(principal) })).task_id;
     } catch (error) { magnusError(error, 'PREVIEW_UNAVAILABLE'); }
     store.tx(() => store.record(actor, 'agent.preview', { type: 'agent', id: ref }, { task_id: taskId, draft: Object.keys(overrides) }, key));
     c.header('cache-control', 'no-store');
@@ -278,14 +284,14 @@ export function agentStudioRoutes(register: ReturnType<typeof createRouter>, dep
     if (!saved) throw new ApiError(409, 'NO_DRAFT', 'Save a draft before applying it');
     const draft = { ...saved.draft } as Record<string, unknown>;
     const base = { ...saved.base } as Record<string, unknown>;
-    const context = { actingSubject: actor.subject };
+    const context = { person: personOf(principal) };
     const failed = (part: ApplyResult['part'], error: unknown, code?: string): ApplyResult => {
       if (error instanceof MagnusError) {
         const mapped = error.status === 400 ? 'INVALID_INPUT' : error.code;
         const explained = APPLY_REFUSALS[mapped];
         return { part, status: 'failed', error: explained ?? error.message.slice(0, 300), code: mapped, revision: null, activation_required: false };
       }
-      if (error instanceof ConfigEditError) return { part, status: 'failed', error: error.message.slice(0, 300), code: error.code, revision: null, activation_required: false };
+      if (error instanceof ConfigEditError || error instanceof DelegationError) return { part, status: 'failed', error: error.message.slice(0, 600), code: error.code, revision: null, activation_required: false };
       return { part, status: 'failed', error: error instanceof Error ? error.message.slice(0, 300) : String(error), code: code ?? 'FAILED', revision: null, activation_required: false };
     };
     const unchanged = (part: ApplyResult['part']): ApplyResult => ({ part, status: 'unchanged', error: null, code: null, revision: null, activation_required: false });
@@ -378,7 +384,7 @@ export function agentStudioRoutes(register: ReturnType<typeof createRouter>, dep
     const actor = actorOf(principal);
     let result;
     try {
-      result = await magnus.installSkill(ref, input, { actingSubject: actor.subject });
+      result = await magnus.installSkill(ref, input, { person: personOf(principal) });
     } catch (error) {
       // Magnus's own skill refusals say what to fix; keep their codes.
       if (error instanceof MagnusError && SKILL_INSTALL_REFUSALS.includes(error.code)) throw new ApiError(error.status === 422 ? 422 : error.status === 503 ? 503 : 409, error.code, error.message);
@@ -395,56 +401,56 @@ export function agentStudioRoutes(register: ReturnType<typeof createRouter>, dep
   // Lucent's suite is evidence-selection/2 from Lucent 0.2.0; both ids run the same task command.
   const studyPrompts = {'evidence-selection/1':'/lucent study evidence-selection','evidence-selection/2':'/lucent study evidence-selection',
     'evidence-selection/calibrate':'/lucent calibrate evidence-selection','future-effective/1':FUTURE_EFFECTIVE_PACKET};
-  async function studyTask(ref: string, run: string | undefined, actingSubject?: string) {
+  async function studyTask(ref: string, run: string | undefined, person?: PersonToken) {
     if (!run || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(run)) throw notFound('Cognitive study');
-    const task = await magnus.task(ref, run, { actingSubject }).catch(magnusError);
+    const task = await magnus.task(ref, run, { person }).catch(magnusError);
     if (!Object.values(studyPrompts).includes(task.prompt) || task.context !== 'direct') throw notFound('Cognitive study');
     return task;
   }
-  async function cognitionVersion(ref: string, actingSubject?: string) {
-    const info = await magnus.status(ref, { actingSubject }).catch(magnusError);
+  async function cognitionVersion(ref: string, person?: PersonToken) {
+    const info = await magnus.status(ref, { person }).catch(magnusError);
     return info.capabilities?.extensions?.lucent ?? 0;
   }
   register('GET', '/agents/{agentRef}/cognition', async (_c, { params, principal }) => {
-    const version = await cognitionVersion(requireRef(params.agentRef), principal?.subject);
+    const version = await cognitionVersion(requireRef(params.agentRef), personOf(principal));
     return { body: { supported: version >= 1, version } };
   });
   register('POST', '/agents/{agentRef}/cognition/runs', async (_c, { params, body, principal, idempotencyKey }) => {
     const ref = requireRef(params.agentRef);
     const actor = actorOf(principal);
     const definition = body as z.infer<typeof cognitionStudySchema>;
-    if (!await cognitionVersion(ref, actor.subject)) throw new ApiError(409, 'UNSUPPORTED_CAPABILITY', 'This profile does not advertise Lucent');
-    const result = await magnus.submitTask(ref, { prompt: studyPrompts[definition.study], idempotency_key: definition.request_id }, { actingSubject: actor.subject }).catch(magnusError);
+    if (!await cognitionVersion(ref, personOf(principal))) throw new ApiError(409, 'UNSUPPORTED_CAPABILITY', 'This profile does not advertise Lucent');
+    const result = await magnus.submitTask(ref, { prompt: studyPrompts[definition.study], idempotency_key: definition.request_id }, { person: personOf(principal) }).catch(magnusError);
     store.record(actor, 'agent.cognition.run', { type: 'agent', id: ref }, { study: definition.study, run: result.task_id }, idempotencyKey);
     return { body: result };
   });
   register('GET', '/agents/{agentRef}/cognition/runs/{runId}', async (_c, { params, principal, query }) => {
     const ref = requireRef(params.agentRef);
-    const task = await studyTask(ref, params.runId, principal?.subject);
+    const task = await studyTask(ref, params.runId, personOf(principal));
     const cursor = (query as z.infer<typeof cognitionCursorSchema>).after;
-    const page = await magnus.taskEvents(ref, task.id, cursor, { actingSubject: principal?.subject }).catch(magnusError);
+    const page = await magnus.taskEvents(ref, task.id, cursor, { person: personOf(principal) }).catch(magnusError);
     return { body: { task_id: task.id, state: task.state, error: task.error, events: page.filter(e => e.kind.startsWith('lucent_')),
       next: page.at(-1)?.sequence ?? null } };
   });
   register('POST', '/agents/{agentRef}/cognition/runs/{runId}/cancel', async (_c, { params, principal, idempotencyKey }) => {
     const ref = requireRef(params.agentRef);
     const actor = actorOf(principal);
-    const task = await studyTask(ref, params.runId, actor.subject);
-    await magnus.cancelTask(ref, task.id, { actingSubject: actor.subject }).catch(magnusError);
+    const task = await studyTask(ref, params.runId, personOf(principal));
+    await magnus.cancelTask(ref, task.id, { person: personOf(principal) }).catch(magnusError);
     store.record(actor, 'agent.cognition.cancel', { type: 'agent', id: ref }, { run: task.id }, idempotencyKey);
-    const current = await studyTask(ref, task.id, actor.subject);
+    const current = await studyTask(ref, task.id, personOf(principal));
     return { body: { task_id: current.id, state: current.state } };
   });
 
   // ── Cognitive Lab: Lucent's operator routes, relayed by Magnus (node agent studio 7) ──
-  const lucentRead = async <T>(schema: z.ZodType<T>, ref: string, path: string, subject: string | undefined, query?: Record<string, string | undefined>): Promise<T> => {
-    const data = await magnus.lucentRead(ref, path, { actingSubject: subject, ...(query ? { query } : {}) }).catch(lucentError);
+  const lucentRead = async <T>(schema: z.ZodType<T>, ref: string, path: string, person: PersonToken | undefined, query?: Record<string, string | undefined>): Promise<T> => {
+    const data = await magnus.lucentRead(ref, path, { person, ...(query ? { query } : {}) }).catch(lucentError);
     const parsed = schema.safeParse(data);
     if (!parsed.success) throw new ApiError(502, 'LUCENT_UNEXPECTED', 'Lucent answered with an unexpected body');
     return parsed.data;
   };
-  const lucentAct = async <T>(schema: z.ZodType<T>, ref: string, action: LucentAction, input: { target?: string; body: unknown }, subject: string | undefined): Promise<T> => {
-    const data = await magnus.lucentAction(ref, action, input, { actingSubject: subject }).catch(lucentError);
+  const lucentAct = async <T>(schema: z.ZodType<T>, ref: string, action: LucentAction, input: { target?: string; body: unknown }, person: PersonToken | undefined): Promise<T> => {
+    const data = await magnus.lucentAction(ref, action, input, { person }).catch(lucentError);
     const parsed = schema.safeParse(data);
     if (!parsed.success) throw new ApiError(502, 'LUCENT_UNEXPECTED', 'Lucent answered with an unexpected body');
     return parsed.data;
@@ -455,10 +461,10 @@ export function agentStudioRoutes(register: ReturnType<typeof createRouter>, dep
 
   register('GET', '/agents/{agentRef}/cognition/lab', async (_c, { params, principal }) => {
     const ref = requireRef(params.agentRef);
-    const version = await cognitionVersion(ref, principal?.subject);
+    const version = await cognitionVersion(ref, personOf(principal));
     if (version < 1) return { body: { supported: false, version, operator: { available: false, code: 'UNSUPPORTED_CAPABILITY', reason: 'This profile does not advertise Lucent' }, status: null } };
     try {
-      const status = await lucentRead(lucentStatusSchema, ref, 'status', principal?.subject);
+      const status = await lucentRead(lucentStatusSchema, ref, 'status', personOf(principal));
       return { body: { supported: true, version, operator: { available: true, code: null, reason: null }, status } };
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
@@ -467,18 +473,18 @@ export function agentStudioRoutes(register: ReturnType<typeof createRouter>, dep
   });
   register('GET', '/agents/{agentRef}/cognition/beliefs', async (_c, { params, principal, query }) => {
     const filter = query as z.infer<typeof cognitionBeliefQuerySchema>;
-    return { body: await lucentRead(beliefsPage, requireRef(params.agentRef), 'beliefs', principal?.subject, { status: filter.status, scope: filter.scope, limit: filter.limit }) };
+    return { body: await lucentRead(beliefsPage, requireRef(params.agentRef), 'beliefs', personOf(principal), { status: filter.status, scope: filter.scope, limit: filter.limit }) };
   });
   register('GET', '/agents/{agentRef}/cognition/beliefs/{revision}', async (_c, { params, principal }) => {
     const revision = params.revision ?? '';
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(revision)) throw notFound('Belief');
-    return { body: await lucentRead(cognitionBeliefLineageSchema, requireRef(params.agentRef), `beliefs/${revision.toLowerCase()}`, principal?.subject) };
+    return { body: await lucentRead(cognitionBeliefLineageSchema, requireRef(params.agentRef), `beliefs/${revision.toLowerCase()}`, personOf(principal)) };
   });
   register('GET', '/agents/{agentRef}/cognition/strategies', async (_c, { params, principal }) =>
-    ({ body: await lucentRead(strategiesPage, requireRef(params.agentRef), 'strategies', principal?.subject) }));
+    ({ body: await lucentRead(strategiesPage, requireRef(params.agentRef), 'strategies', personOf(principal)) }));
   register('GET', '/agents/{agentRef}/cognition/reviews', async (_c, { params, principal, query }) => {
     const filter = query as z.infer<typeof cognitionReviewQuerySchema>;
-    return { body: await lucentRead(reviewsPage, requireRef(params.agentRef), 'reviews', principal?.subject, { status: filter.status }) };
+    return { body: await lucentRead(reviewsPage, requireRef(params.agentRef), 'reviews', personOf(principal), { status: filter.status }) };
   });
   register('POST', '/agents/{agentRef}/cognition/reviews/{reviewId}', async (_c, { params, body, principal, idempotencyKey }) => {
     const ref = requireRef(params.agentRef);
@@ -486,7 +492,7 @@ export function agentStudioRoutes(register: ReturnType<typeof createRouter>, dep
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(reviewId)) throw notFound('Review');
     const input = body as z.infer<typeof cognitionReviewDecisionSchema>;
     const actor = actorOf(principal);
-    const review = await lucentAct(lucentReviewSchema, ref, 'lucent-review', { target: reviewId, body: { decision: input.decision, note: input.note } }, actor.subject);
+    const review = await lucentAct(lucentReviewSchema, ref, 'lucent-review', { target: reviewId, body: { decision: input.decision, note: input.note } }, personOf(principal));
     // The note stays in Lucent's journal; the audit keeps the decision only.
     store.record(actor, 'agent.cognition.review', { type: 'agent', id: ref }, { review: reviewId, decision: input.decision, strategy: review.strategy }, idempotencyKey);
     return { body: review };
@@ -495,7 +501,7 @@ export function agentStudioRoutes(register: ReturnType<typeof createRouter>, dep
     const ref = requireRef(params.agentRef);
     const input = body as z.infer<typeof cognitionModeRequestSchema>;
     const actor = actorOf(principal);
-    const status = await lucentAct(lucentStatusSchema, ref, 'lucent-mode', { body: { mode: input.mode } }, actor.subject);
+    const status = await lucentAct(lucentStatusSchema, ref, 'lucent-mode', { body: { mode: input.mode } }, personOf(principal));
     store.record(actor, 'agent.cognition.mode', { type: 'agent', id: ref }, { mode: input.mode }, idempotencyKey);
     return { body: status };
   });
@@ -503,7 +509,7 @@ export function agentStudioRoutes(register: ReturnType<typeof createRouter>, dep
     const ref = requireRef(params.agentRef);
     const input = body as z.infer<typeof cognitionRollbackRequestSchema>;
     const actor = actorOf(principal);
-    const status = await lucentAct(lucentStatusSchema, ref, 'lucent-rollback', { body: { revision: input.revision } }, actor.subject);
+    const status = await lucentAct(lucentStatusSchema, ref, 'lucent-rollback', { body: { revision: input.revision } }, personOf(principal));
     store.record(actor, 'agent.cognition.rollback', { type: 'agent', id: ref }, { from: input.revision, to: status.active }, idempotencyKey);
     return { body: status };
   });
@@ -513,15 +519,15 @@ export function agentStudioRoutes(register: ReturnType<typeof createRouter>, dep
     const actor = actorOf(principal);
     const revision = input.revision.toLowerCase();
     const [page, status] = await Promise.all([
-      lucentRead(cognitionBeliefLineageSchema, ref, `beliefs/${revision}`, actor.subject),
-      lucentRead(lucentStatusSchema, ref, 'status', actor.subject),
+      lucentRead(cognitionBeliefLineageSchema, ref, `beliefs/${revision}`, personOf(principal)),
+      lucentRead(lucentStatusSchema, ref, 'status', personOf(principal)),
     ]);
     const belief = page.belief;
     if (page.head !== belief.revision) throw new ApiError(409, 'LUCENT_CONFLICT', 'This belief revision is no longer current; reload the self-model and challenge its newest revision');
     if (status.mode === 'off') throw new ApiError(409, 'LUCENT_CONFLICT', 'Cognition is off on this agent; set a mode before challenging a belief');
     if (input.prompt === undefined) {
       // Lucent supplies (and later scores against) the first current, unrefuted source-packets belief of the caller.
-      const heads = await lucentRead(beliefsPage, ref, 'beliefs', actor.subject, { scope: 'source-packets', limit: '500' });
+      const heads = await lucentRead(beliefsPage, ref, 'beliefs', personOf(principal), { scope: 'source-packets', limit: '500' });
       const supplied = heads.beliefs.find(item => item.owner === 'management' && item.model === belief.model && item.status !== 'refuted' && item.status !== 'retired');
       const reason = status.mode !== 'automatic-within-policy' ? 'Lucent supplies a belief to the challenge packet only in automatic-within-policy mode'
         : belief.scope !== 'source-packets' ? `The challenge packet tests source-packet beliefs; this belief's scope is ${belief.scope}`
@@ -530,7 +536,7 @@ export function agentStudioRoutes(register: ReturnType<typeof createRouter>, dep
               : supplied?.revision !== belief.revision ? 'Lucent would supply a newer source-packet belief to the packet, not this one'
                 : null;
       if (reason) throw new ApiError(409, 'CHALLENGE_PACKET_UNAVAILABLE', `${reason}. Write a challenge task instead.`);
-      const admission = await magnus.submitTask(ref, { prompt: FUTURE_EFFECTIVE_PACKET, idempotency_key: input.request_id }, { actingSubject: actor.subject }).catch(magnusError);
+      const admission = await magnus.submitTask(ref, { prompt: FUTURE_EFFECTIVE_PACKET, idempotency_key: input.request_id }, { person: personOf(principal) }).catch(magnusError);
       store.record(actor, 'agent.cognition.challenge', { type: 'agent', id: ref }, { revision, task: admission.task_id, scored: true }, idempotencyKey);
       return { status: 201, body: { task_id: admission.task_id, state: admission.state, revision, scored: true, linked: null, link_error: null,
         note: 'Lucent supplies this belief with its fixed future-effective packet and, when the task completes, scores the answer line against the belief\'s predicted failure. The score is evidence for or against the belief.' } };
@@ -538,12 +544,12 @@ export function agentStudioRoutes(register: ReturnType<typeof createRouter>, dep
     const prompt = ['Operator challenge of one of your self-model beliefs. The belief is your own earlier claim about how you behave; it is quoted for this task only.',
       `Belief ${belief.revision} (scope ${belief.scope}, status ${belief.status}, confidence ${belief.confidence.toFixed(2)}): ${belief.claim}`,
       ...(belief.applicability ? [`Applies to: ${belief.applicability}`] : []), '', 'Task:', input.prompt].join('\n');
-    const admission = await magnus.submitTask(ref, { prompt, idempotency_key: input.request_id }, { actingSubject: actor.subject }).catch(magnusError);
+    const admission = await magnus.submitTask(ref, { prompt, idempotency_key: input.request_id }, { person: personOf(principal) }).catch(magnusError);
     let linkError: string | null = null;
     try {
       await magnus.addDevelopmentNote(ref, { kind: 'operator_challenge', title: `Challenge of belief ${belief.revision.slice(0, 8)}`,
         body: `The operator challenged belief ${belief.revision} (lineage ${belief.lineage}): ${belief.claim}\n\nTask ${admission.task_id} quotes the belief. Lucent does not score this answer and it does not change the belief's confidence; judge it against the claim.`.slice(0, 8000),
-        sources: [{ kind: 'task', ref: admission.task_id }, { kind: 'note', ref: `lucent-belief:${belief.revision}` }], author: 'operator' }, { actingSubject: actor.subject });
+        sources: [{ kind: 'task', ref: admission.task_id }, { kind: 'note', ref: `lucent-belief:${belief.revision}` }], author: 'operator' }, { person: personOf(principal) });
     } catch (error) { linkError = error instanceof Error ? error.message.slice(0, 300) : 'The link could not be recorded'; }
     store.record(actor, 'agent.cognition.challenge', { type: 'agent', id: ref }, { revision, task: admission.task_id, scored: false, linked: linkError === null }, idempotencyKey);
     return { status: 201, body: { task_id: admission.task_id, state: admission.state, revision, scored: false, linked: linkError === null, link_error: linkError,
@@ -551,12 +557,12 @@ export function agentStudioRoutes(register: ReturnType<typeof createRouter>, dep
   });
   register('POST', '/agents/{agentRef}/cognition/challenges/{taskId}/score', async (_c, { params, body, principal }) => {
     const ref = requireRef(params.agentRef);
-    const task = await studyTask(ref, params.taskId, principal?.subject);
+    const task = await studyTask(ref, params.taskId, personOf(principal));
     if (task.prompt !== FUTURE_EFFECTIVE_PACKET) throw notFound('Challenge');
     const input = body as z.infer<typeof cognitionChallengeScoreRequestSchema>;
-    const actor = actorOf(principal);
+    actorOf(principal);
     try {
-      const evidence = await lucentAct(cognitionChallengeScoreSchema.shape.evidence, ref, 'lucent-challenge', { body: { task: task.id, revision: input.revision.toLowerCase() } }, actor.subject);
+      const evidence = await lucentAct(cognitionChallengeScoreSchema.shape.evidence, ref, 'lucent-challenge', { body: { task: task.id, revision: input.revision.toLowerCase() } }, personOf(principal));
       return { body: { evidence } };
     } catch (error) {
       if (error instanceof ApiError && error.code === 'LUCENT_CONFLICT')
@@ -570,7 +576,7 @@ export function agentStudioRoutes(register: ReturnType<typeof createRouter>, dep
     const filter = query as z.infer<typeof developmentQuerySchema>;
     try {
       const page = await magnus.development(ref, { ...(filter.after ? { after: filter.after } : {}), ...(filter.limit ? { limit: Number(filter.limit) } : {}), ...(filter.kind ? { kind: filter.kind } : {}) },
-        { actingSubject: principal?.subject });
+        { person: personOf(principal) });
       const comments = store.agents.developmentCommentsFor(ref, page.records.map(record => record.id));
       return { body: { supported: true, reason: null, next: page.next, records: page.records.map(record => ({ ...record, comments: comments.get(record.id) ?? [] })) } };
     } catch (error) {
@@ -596,7 +602,7 @@ export function agentStudioRoutes(register: ReturnType<typeof createRouter>, dep
     if (input.relay_to_agent) {
       try {
         await magnus.addDevelopmentNote(ref, { kind: 'operator_comment', title: `Comment on ${recordId}`.slice(0, 200), body: input.body_md.slice(0, 8000),
-          sources: [{ kind: 'note', ref: recordId }], author: 'operator' }, { actingSubject: actor.subject });
+          sources: [{ kind: 'note', ref: recordId }], author: 'operator' }, { person: personOf(principal) });
       } catch (error) { relayError = error instanceof Error ? error.message.slice(0, 300) : 'The note could not be recorded'; }
     }
     return { status: 201, body: { comment, relayed: input.relay_to_agent && relayError === null, relay_error: relayError } };

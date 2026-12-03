@@ -144,6 +144,13 @@ const fail = (response: ServerResponse, status: number, code: string, message: s
   json(response, status, { success: false, error: { code, message, ...(details !== undefined ? { details } : {}) } });
 };
 
+/**
+ * A person's delegated token as the test Oathweave mints it (test/helpers.ts FakeOathweave): `fixture-delegated~<subject>~<n>`.
+ * The real one is a JWT Oathweave signs, with the person as `sub` and Studio's Magnus client as `act.sub`.
+ */
+export const DELEGATED_BEARER = /^Bearer fixture-delegated~([A-Za-z0-9._-]+)~\d+$/;
+export const delegatedToken = (subject: string, serial: number): string => `fixture-delegated~${subject}~${serial}`;
+
 export class FakeMagnusServer {
   profiles: MagnusArdentProfile[] = [fakeProfile('node1', 'lead'), fakeProfile('node1', 'scout'), fakeProfile('node2', 'mapper')];
   /** Node agent Studio level per node (default 2). */
@@ -157,7 +164,10 @@ export class FakeMagnusServer {
    * change the saved configuration (skills.enabled) only; restart() loads it, as a profile restart does.
    */
   skillMap = new Map<string, Array<{ name: string; enabled: boolean }>>();
+  /** `actingSubject` is the person whose delegated token the request carried; undefined for Studio's own service token. */
   calls: Array<{ method: string; path: string; actingSubject: string | undefined; body?: unknown; raw?: string | undefined; headers: IncomingMessage['headers']; at: number }> = [];
+  /** Delegated tokens to answer 401 for once, as Magnus does when one runs out on the way. */
+  expiredDelegations = new Set<string>();
   /** Node agent lineage level per node (absent: the node reports none, as Magnus before 3.3.0). */
   lineage = new Map<string, number>();
   /** Per-profile runtime levels by agent ref (absent: the profile reports none, as node agents before studio 4). */
@@ -199,7 +209,7 @@ export class FakeMagnusServer {
   allowAgentEdits = true;
   identities = new Map<string, { text: string; revision: string }>();
   configs = new Map<string, { text: string; revision: string }>();
-  /** Subjects Magnus knows but has not linked to a Magnus user. */
+  /** People without a Magnus account link (or permission): Magnus refuses their delegated token outright (403 FORBIDDEN). */
   unlinked = new Set<string>();
   /** Answer config-save with 403 CONFIG_PATH_FORBIDDEN regardless of the change. */
   forbidConfig = false;
@@ -423,10 +433,12 @@ export class FakeMagnusServer {
     this.skillMap.set(ref, (this.skillMap.get(ref) ?? []).map(skill => ({ ...skill, enabled: configured.has(skill.name) })));
   }
 
-  /** The acting-ADMIN check Magnus runs for ARDENT_SERVICE_ADMIN_ACTIONS and the config read. Answers the refusal, or undefined. */
+  /**
+   * The ADMIN check Magnus runs for ARDENT_SERVICE_ADMIN_ACTIONS and the config read: the request must carry the
+   * delegated token of a person who is ADMIN. Answers the refusal, or undefined.
+   */
   private adminRefusal(actingSubject: string | undefined): [number, string, string] | undefined {
     if (!this.allowAgentEdits) return undefined;
-    if (actingSubject && this.unlinked.has(actingSubject)) return [403, 'ACTING_SUBJECT_UNLINKED', 'The acting subject is not linked to a Magnus user'];
     if (!actingSubject || !this.admins.has(actingSubject)) return [403, 'ACTING_ADMIN_REQUIRED', 'The acting person is not a Magnus ADMIN'];
     return undefined;
   }
@@ -606,12 +618,17 @@ export class FakeMagnusServer {
     for await (const chunk of request) chunks.push(chunk as Buffer);
     const raw = chunks.length ? Buffer.concat(chunks).toString('utf8') : undefined;
     const body = raw !== undefined ? JSON.parse(raw) as Record<string, unknown> : undefined;
-    const actingSubject = request.headers['x-acting-subject'] as string | undefined;
+    // The person a request is for is whoever its delegated token names: Magnus reads no header for it.
+    const delegated = DELEGATED_BEARER.exec(request.headers.authorization ?? '');
+    const actingSubject = delegated?.[1];
+    if (request.headers['x-acting-subject'] !== undefined) this.contractViolations.push(`${request.method} ${url.pathname}: sent the retired x-acting-subject header`);
     this.calls.push({ method: request.method ?? 'GET', path: url.pathname, actingSubject, headers: request.headers, at: Date.now(), ...(body !== undefined ? { body, raw } : {}) });
     const contract = contractFor(request.method ?? 'GET', url.pathname, body);
     if (contract.requestError) this.contractViolations.push(`${contract.where} request: ${contract.requestError}`);
     served.set(response, { ...contract, report: message => this.contractViolations.push(message) });
-    if (request.headers.authorization !== 'Bearer fixture-service-token') return fail(response, 401, 'UNAUTHENTICATED', 'bad token');
+    if (request.headers.authorization !== 'Bearer fixture-service-token' && !delegated) return fail(response, 401, 'UNAUTHENTICATED', 'bad token');
+    if (delegated && this.expiredDelegations.delete(request.headers.authorization!.slice(7))) return fail(response, 401, 'UNAUTHORIZED', 'Invalid or inactive identity session');
+    if (actingSubject && this.unlinked.has(actingSubject)) return fail(response, 403, 'FORBIDDEN', 'This identity has no linked Magnus account or permission');
     const path = url.pathname;
     if (this.fail) return fail(response, 503, 'DEPENDENCY_UNAVAILABLE', 'Magnus unavailable');
 

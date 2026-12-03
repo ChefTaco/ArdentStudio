@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto';
 import type { Context, Hono } from 'hono';
 import { AccessDenied, type Authenticator, type Principal } from '../auth/authenticator.js';
+import { PersonToken } from '../auth/person-token.js';
 import type { ProjectAccess } from '../auth/project-access.js';
 import type { Store } from '../db/store.js';
 import {
@@ -65,6 +66,9 @@ export async function authenticateRequest(c: Context, authenticate: Authenticato
   // The alternative is for linked people (admins); a service only ever holds SERVICE_PERMISSIONS.
   const admitted = principal.kind !== 'service' && options.orPermission !== undefined && holds(options.orPermission);
   if (missing.length && !admitted) throw new ApiError(403, 'FORBIDDEN', 'Missing permission', { missing });
+  // The person's own token stays with this request's principal, for the Magnus token exchange. A copy, so
+  // an authenticator that answers a shared object never carries one request's token into another.
+  if (principal.kind !== 'service') return { ...principal, person: new PersonToken(principal.subject, token) };
   return principal;
 }
 

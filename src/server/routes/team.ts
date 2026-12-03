@@ -10,7 +10,7 @@ import {
 import { ProposalError } from '../../team/proposals.js';
 import { teamState, validateAssignment } from '../../team/service.js';
 import type { Principal } from '../../auth/authenticator.js';
-import { actorOf, requireActive, requireProject, type RouteDeps } from '../deps.js';
+import { actorOf, personOf, requireActive, requireProject, type RouteDeps } from '../deps.js';
 import { ApiError, notFound } from '../errors.js';
 import type { createRouter } from '../routing.js';
 import { checkTemplateBody, requireTemplate } from './templates.js';
@@ -52,7 +52,7 @@ export function teamRoutes(register: ReturnType<typeof createRouter>, deps: Rout
     ...body,
     roles: body.roles.map(role => ({ ...role, binding_id: role.agent_ref ? store.team.ensureBinding(role.agent_ref).id : null })),
   });
-  const context = (principal: { subject: string } | undefined) => ({ actingSubject: principal?.subject });
+  const context = (principal: Principal | undefined) => ({ person: personOf(principal) });
 
   register('GET', '/projects/{projectId}/team', async (_c, { params, principal }) => {
     const project = requireProject(store, params.projectId);
@@ -147,7 +147,7 @@ export function teamRoutes(register: ReturnType<typeof createRouter>, deps: Rout
     const input = body as z.infer<typeof proposeTeamRequestSchema>;
     if (input.agent_ref) requireAssignable(principal, [input.agent_ref]);
     try {
-      const proposal = await deps.proposer.propose(project, { agentRef: input.agent_ref, actor: actorOf(principal), actingSubject: principal?.subject, idempotencyKey });
+      const proposal = await deps.proposer.propose(project, { agentRef: input.agent_ref, actor: actorOf(principal), person: personOf(principal), idempotencyKey });
       return { status: 201, body: proposal };
     } catch (error) {
       if (error instanceof ProposalError) throw new ApiError(error.status, error.code, error.message, error.details);

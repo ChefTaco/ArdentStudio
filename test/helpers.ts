@@ -9,6 +9,7 @@ import { createAuthenticator, createOathweaveVerifier } from '../src/auth/authen
 import { BlobStore } from '../src/blobs/store.js';
 import type { KnowledgeSyncRequest, KnowledgeSyncResponse } from '../src/clients/hivemem.js';
 import { MagnusClient } from '../src/clients/magnus.js';
+import { ACCESS_TOKEN_TYPE, PersonTokenExchange, TOKEN_EXCHANGE_GRANT } from '../src/clients/token-exchange.js';
 import { Conductor, type ConductorOptions } from '../src/conductor/conductor.js';
 import { LiveText } from '../src/conductor/live.js';
 import type { DocxConverter } from '../src/review/docx.js';
@@ -24,7 +25,7 @@ import { createApp } from '../src/server/app.js';
 import { ARDENT_STUDIO_API_PREFIX, ARDENT_STUDIO_PERMISSIONS, IDEMPOTENCY_HEADER } from '../src/shared/browser.js';
 import { TeamProposer } from '../src/team/proposals.js';
 import { loadSeedTemplates } from '../src/templates/seeds.js';
-import { fakeProfile, FakeMagnusServer } from './fake-magnus.js';
+import { delegatedToken, fakeProfile, FakeMagnusServer } from './fake-magnus.js';
 
 export const ISSUER = 'https://identity.example.com';
 export const JWKS_URL = 'https://identity.example.com/jwks';
@@ -88,6 +89,43 @@ export function userinfoFetch(revoked: Set<string> = new Set()): typeof fetch {
   }) as typeof fetch;
 }
 
+export const TOKEN_URL = 'https://identity.example.com/api/v1/oauth/token';
+export const MAGNUS_CLIENT_ID = 'ardentstudio-magnus';
+export const MAGNUS_CLIENT_SECRET = 'fixture-magnus-client-secret';
+
+/**
+ * Oathweave's token endpoint for the token-exchange grant only (RFC 8693), as Studio's Magnus client calls it:
+ * a person's Studio token in, a token for the audience magnus out. `refuse` answers every exchange with that
+ * OAuth error instead, as Oathweave does without a policy (unauthorized_client) or for a person without a
+ * Magnus permission (invalid_scope).
+ */
+export class FakeOathweave {
+  /** One entry per exchange: who it was for, and the form without the client secret and the person's token. */
+  exchanges: Array<{ subject: string; form: Record<string, string>; subjectToken: string }> = [];
+  refuse: { status?: number; error: string; error_description?: string } | undefined;
+  /** Lifetime of the tokens it issues, in seconds. */
+  expiresIn = 120;
+  /** Answer the next exchange with a network failure. */
+  unreachable = false;
+
+  readonly fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
+    if (String(input) !== TOKEN_URL || init.method !== 'POST' || init.redirect !== 'error') return new Response('{}', { status: 404 });
+    if (this.unreachable) throw new TypeError('fetch failed');
+    const form = Object.fromEntries(new URLSearchParams(String(init.body)));
+    if (form.grant_type !== TOKEN_EXCHANGE_GRANT) return Response.json({ error: 'unsupported_grant_type' }, { status: 400 });
+    if (form.client_id !== MAGNUS_CLIENT_ID || form.client_secret !== MAGNUS_CLIENT_SECRET) return Response.json({ error: 'invalid_client' }, { status: 401 });
+    const { client_secret: _secret, subject_token: subjectToken = '', ...rest } = form;
+    let claims: { sub?: string; aud?: string };
+    try { claims = JSON.parse(Buffer.from(subjectToken.split('.')[1] ?? '', 'base64url').toString()) as { sub?: string; aud?: string }; }
+    catch { return Response.json({ error: 'invalid_request', error_description: 'subject_token is invalid, expired or revoked' }, { status: 400 }); }
+    this.exchanges.push({ subject: claims.sub ?? '', form: rest, subjectToken });
+    if (this.refuse) return Response.json({ error: this.refuse.error, ...(this.refuse.error_description ? { error_description: this.refuse.error_description } : {}) }, { status: this.refuse.status ?? 400 });
+    if (form.subject_token_type !== ACCESS_TOKEN_TYPE || form.audience !== 'magnus' || claims.aud !== 'ardentstudio' || !claims.sub)
+      return Response.json({ error: 'invalid_request', error_description: 'subject_token was not issued to this client' }, { status: 400 });
+    return Response.json({ access_token: delegatedToken(claims.sub, this.exchanges.length), issued_token_type: ACCESS_TOKEN_TYPE, token_type: 'Bearer', expires_in: this.expiresIn, scope: form.scope ?? '' });
+  }) as typeof fetch;
+}
+
 export const LINKS: IdentityLink[] = [
   { issuer: ISSUER, subject: 'subject-operator', localUserId: 'operator' },
   { issuer: ISSUER, subject: 'subject-viewer', localUserId: 'viewer', permissions: ['ardentstudio:projects:read', 'ardentstudio:templates:read'] },
@@ -141,6 +179,8 @@ export interface TestContext {
   app: ReturnType<typeof createApp>;
   magnus: FakeMagnusServer;
   magnusClient: MagnusClient;
+  /** The token exchange Studio runs to act for a person in Magnus. */
+  oathweave: FakeOathweave;
   conductor: Conductor;
   importer: ArtifactImporter;
   operations: OperationRelay;
@@ -170,7 +210,9 @@ export async function createTestContext(options: { clock?: Clock; maxBlobBytes?:
   const authenticate = createAuthenticator(
     createOathweaveVerifier({ issuer: ISSUER, jwksUrl: JWKS_URL, userinfoUrl: USERINFO_URL }, { keys: keys.jwks, fetch: userinfoFetch(revoked) }), LINKS);
   const magnus = await new FakeMagnusServer().start();
-  const magnusClient = new MagnusClient({ baseUrl: magnus.url, tokens: { token: async () => 'fixture-service-token', invalidate: () => undefined }, timeoutMs: 5_000 });
+  const oathweave = new FakeOathweave();
+  const delegation = new PersonTokenExchange({ tokenUrl: TOKEN_URL, clientId: MAGNUS_CLIENT_ID, clientSecret: MAGNUS_CLIENT_SECRET, fetch: oathweave.fetch });
+  const magnusClient = new MagnusClient({ baseUrl: magnus.url, tokens: { token: async () => 'fixture-service-token', invalidate: () => undefined }, delegation, timeoutMs: 5_000 });
   const hivemem = new FakeHiveMem();
   const knowledge = new KnowledgeSync(store, blobs, hivemem, silentLogger);
   const agents = new AgentDirectory(magnusClient, store, { cacheMs: options.agentCacheMs ?? 0 });
@@ -197,7 +239,7 @@ export async function createTestContext(options: { clock?: Clock; maxBlobBytes?:
     return app.request(`${ARDENT_STUDIO_API_PREFIX}${path}`, { method, headers, ...(body !== undefined ? { body } : {}) });
   };
   return {
-    dir, store, blobs, bus, app, magnus, magnusClient, conductor, importer, operations, live, hivemem, knowledge, keys, revoked, token, serviceToken, call,
+    dir, store, blobs, bus, app, magnus, magnusClient, oathweave, conductor, importer, operations, live, hivemem, knowledge, keys, revoked, token, serviceToken, call,
     close: async () => {
       await conductor.stop(); await importer.stop(); await operations.stop(); await magnus.close(); db.close(); rmSync(dir, { recursive: true, force: true });
       magnus.assertContract();

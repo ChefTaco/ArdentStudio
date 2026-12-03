@@ -1,10 +1,10 @@
-import type { RouteDeps } from '../deps.js';
+import { personOf, type RouteDeps } from '../deps.js';
 import type { createRouter } from '../routing.js';
 
 export function agentRoutes(register: ReturnType<typeof createRouter>, deps: RouteDeps): void {
   // The person's subject travels with the request so Magnus can authorize and audit it.
   register('GET', '/agents', async (_c, { principal }) => {
-    const list = await deps.agents.list({ actingSubject: principal?.subject });
+    const list = await deps.agents.list({ person: personOf(principal) });
     // An agent's roles name their projects: keep those the caller can see.
     const roleOf = principal ? deps.access.roles(principal) : () => null;
     const visible = new Map<string, boolean>();

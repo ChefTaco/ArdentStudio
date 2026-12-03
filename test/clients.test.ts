@@ -1,11 +1,15 @@
 import { createRequestContext, isValidTraceparent, runWithRequestContext } from '@hivemagnus/hive-common/context';
 import { decodeExecutionHeader, EXECUTION_HEADER } from '@hivemagnus/hive-common/execution';
 import { ardentServiceActionRequestSchema, ardentServiceRoutes } from '@hivemagnus/magnus-contracts/ardent-service';
+import { inspect } from 'node:util';
 import { describe, expect, it } from 'vitest';
+import { PersonToken } from '../src/auth/person-token.js';
 import { ChatterMostClient } from '../src/clients/chattermost.js';
 import { HiveMemClient, HiveMemError } from '../src/clients/hivemem.js';
-import { ACTING_SUBJECT_HEADER, MAX_SSE_EVENT_BYTES, MagnusClient, MagnusError, parseAgentRef, STUDIO_ACTIONS } from '../src/clients/magnus.js';
+import { actsForPerson, MAX_SSE_EVENT_BYTES, MagnusClient, MagnusError, parseAgentRef, STUDIO_ACTIONS } from '../src/clients/magnus.js';
 import { isServiceTokenError, ServiceTokenProvider } from '../src/clients/service-token.js';
+import { ACCESS_TOKEN_TYPE, DELEGATION_EXPIRY_MARGIN_MS, DelegationError, PersonTokenExchange, TOKEN_EXCHANGE_GRANT } from '../src/clients/token-exchange.js';
+import { delegatedToken } from './fake-magnus.js';
 import { profile } from './helpers.js';
 
 type Call = { url: string; init: RequestInit };
@@ -21,6 +25,12 @@ function recorder(answer: (call: Call, index: number) => Response | Promise<Resp
 const headers = (call: Call) => new Headers(call.init.headers);
 const TOKEN_URL = 'https://identity.example.com/api/v1/oauth/token';
 const fixedTokens = { token: async () => 'fixture-service-token', invalidate: () => undefined };
+/** The retired header a caller could write itself. Studio must never send it. */
+const ACTING_SUBJECT_HEADER = 'x-acting-subject';
+/** A signed-in person's own (fake) Studio token, as one request holds it. */
+const personToken = (subject = 'subject-operator', token = `fixture-person-token-of-${subject}`) => new PersonToken(subject, token);
+/** A delegation that answers without Oathweave, for tests of what Magnus is sent. */
+const fixedDelegation = { token: async (person: PersonToken) => delegatedToken(person.subject, 1), forget: () => undefined };
 const TASK = '11111111-1111-4111-8111-111111111111';
 
 describe('service tokens', () => {
@@ -81,16 +91,15 @@ describe('service tokens', () => {
 });
 
 describe('Magnus client', () => {
-  it('lists profiles with the service token and the acting subject', async () => {
+  it('lists profiles with the service token, also for a person, and names nobody in a header', async () => {
     const { calls, fetcher } = recorder(() => Response.json({ success: true, data: [profile('node1', 'lead')] }));
-    const client = new MagnusClient({ baseUrl: 'https://magnus.example.com/', tokens: fixedTokens, fetch: fetcher });
-    const profiles = await client.listProfiles({ actingSubject: 'subject-operator' });
+    const client = new MagnusClient({ baseUrl: 'https://magnus.example.com/', tokens: fixedTokens, delegation: fixedDelegation, fetch: fetcher });
+    const profiles = await client.listProfiles({ person: personToken() });
     expect(profiles[0]).toMatchObject({ id: 'lead', nodeId: 'node1' });
     expect(calls[0]!.url).toBe('https://magnus.example.com/api/v1/ardent/profiles');
     expect(headers(calls[0]!).get('authorization')).toBe('Bearer fixture-service-token');
-    expect(headers(calls[0]!).get(ACTING_SUBJECT_HEADER)).toBe('subject-operator');
     await client.listProfiles();
-    expect(headers(calls[1]!).has(ACTING_SUBJECT_HEADER)).toBe(false);
+    for (const call of calls) expect(headers(call).has(ACTING_SUBJECT_HEADER)).toBe(false);
   });
 
   it('reads allow-listed resources and runs the released actions', async () => {
@@ -134,7 +143,7 @@ describe('Magnus client', () => {
         : call.url.includes('/action') && JSON.parse(String(call.init.body)).action === 'session-open'
           ? Response.json({ success: true, data: { id: TASK, caller: 'management', context: 'mission', key: 'studio:k', created_ms: 1, updated_ms: 1 } })
           : Response.json({ success: true, data: { operationId: 'op-1', task_id: TASK, state: 'queued', steps: [] } }));
-    const client = new MagnusClient({ baseUrl: 'https://magnus.example.com', tokens: fixedTokens, fetch: fetcher });
+    const client = new MagnusClient({ baseUrl: 'https://magnus.example.com', tokens: fixedTokens, delegation: fixedDelegation, fetch: fetcher });
     expect(await client.studioLevel('node1')).toBe(2);
     expect((await client.openSession('node1~lead', { key: 'studio:k', context: 'mission' })).id).toBe(TASK);
     expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ action: 'session-open', body: { key: 'studio:k', context: 'mission' } });
@@ -149,17 +158,20 @@ describe('Magnus client', () => {
     for await (const event of client.streamTask('node1~lead', TASK, { after: 4 })) events.push(event);
     expect(events).toEqual([{ event: 'task.delta', data: '{"step":1,"text":"Hel"}' }, { event: 'task.event', data: '{"sequence":5}', id: '5' }]);
     const deploy = { nodeId: 'node1', profile: 'mapper', soul_md: 'Soul', identity_md: 'Identity', model: { emberpath_alias: 'fixture' }, skills: [], hivemem: true as const };
-    await expect(client.createAgent(deploy, {})).rejects.toThrow(/acting person/);
-    expect(await client.createAgent(deploy, { actingSubject: 'subject-operator' })).toEqual({ operationId: 'op-1' });
+    const before = calls.length;
+    await expect(client.createAgent(deploy, {})).rejects.toMatchObject({ name: 'DelegationError', code: 'PERSON_TOKEN_REQUIRED' });
+    expect(calls).toHaveLength(before);
+    expect(await client.createAgent(deploy, { person: personToken() })).toEqual({ operationId: 'op-1' });
+    expect(headers(calls.at(-1)!).get('authorization')).toBe(`Bearer ${delegatedToken('subject-operator', 1)}`);
     expect(calls.at(-1)!.url).toBe('https://magnus.example.com/api/v1/ardent/agents');
     // Magnus #164's write-only Emberpath client key goes on as it came, and a malformed one never leaves.
-    await client.createAgent({ ...deploy, emberpath_client_key: 'fixture-emberpath-client-key-0001' }, { actingSubject: 'subject-operator' });
+    await client.createAgent({ ...deploy, emberpath_client_key: 'fixture-emberpath-client-key-0001' }, { person: personToken() });
     expect(JSON.parse(String(calls.at(-1)!.init.body))).toMatchObject({ model: { emberpath_alias: 'fixture' }, emberpath_client_key: 'fixture-emberpath-client-key-0001' });
     expect(JSON.parse(String(calls.at(-2)!.init.body))).not.toHaveProperty('emberpath_client_key');
     const sentBefore = calls.length;
-    await expect(client.createAgent({ ...deploy, emberpath_client_key: 'not a key' }, { actingSubject: 'subject-operator' })).rejects.toThrow();
+    await expect(client.createAgent({ ...deploy, emberpath_client_key: 'not a key' }, { person: personToken() })).rejects.toThrow();
     expect(calls).toHaveLength(sentBefore);
-    await expect(client.createAgent({ ...deploy, model: { base_url: 'https://user:secret@llm.example.com', model: 'm' } }, { actingSubject: 'subject-operator' })).rejects.toThrow();
+    await expect(client.createAgent({ ...deploy, model: { base_url: 'https://user:secret@llm.example.com', model: 'm' } }, { person: personToken() })).rejects.toThrow();
     expect(STUDIO_ACTIONS).toEqual(['session-open', 'mission-submit', 'task-pause', 'task-resume', 'preview-submit', 'development-note', 'skill-install']);
   });
 
@@ -241,9 +253,9 @@ describe('Magnus client', () => {
 
   it('calls only routes and actions the published Magnus service contract allows', async () => {
     const { calls, fetcher } = recorder(() => Response.json({ success: false, error: { code: 'NOT_FOUND', message: 'fixture' } }, { status: 404 }));
-    const client = new MagnusClient({ baseUrl: 'https://magnus.example.com', tokens: fixedTokens, fetch: fetcher });
+    const client = new MagnusClient({ baseUrl: 'https://magnus.example.com', tokens: fixedTokens, delegation: fixedDelegation, fetch: fetcher });
     const ref = 'node1~lead';
-    const acting = { actingSubject: 'subject-operator' };
+    const acting = { person: personToken() };
     const revision = 'a'.repeat(64);
     const mission = { id: 'tsk_1', revision: 1, parent_task: null, constraints: [], allowed_actions: ['observe' as const], resources: ['tool:team_ask_user'],
       deadline: 4_000_000_000, acceptance_criteria: ['Reply'], expected_artifacts: [] };
@@ -284,6 +296,211 @@ describe('Magnus client', () => {
       }
     }
     for (const action of STUDIO_ACTIONS) expect(actions.has(action), action).toBe(true);
+  });
+});
+
+describe('acting for a person in Magnus (token exchange)', () => {
+  const CLIENT_SECRET = 'fixture-magnus-client-secret';
+  const REF = 'node1~lead';
+  const revision = 'a'.repeat(64);
+  const okAnswer = () => Response.json({ success: true, data: { kind: 'soul', name: 'SOUL.md', text: 'Soul', revision } });
+  /** Oathweave's token endpoint and Magnus behind one recorded fetch. */
+  function world(options: { oathweave?: (call: Call, exchange: number) => Response | Promise<Response>; magnus?: (call: Call) => Response | Promise<Response>; now?: () => number; expiresIn?: number } = {}) {
+    const exchanges: Call[] = [];
+    const magnusCalls: Call[] = [];
+    const fetcher = (async (input: string | URL | Request, init: RequestInit = {}) => {
+      const call = { url: String(input), init };
+      if (call.url === TOKEN_URL) {
+        exchanges.push(call);
+        if (options.oathweave) return options.oathweave(call, exchanges.length);
+        const subject = new URLSearchParams(String(init.body)).get('subject_token')!.replace('fixture-person-token-of-', '').replace(/-request-\d+$/, '');
+        return Response.json({ access_token: delegatedToken(subject, exchanges.length), issued_token_type: ACCESS_TOKEN_TYPE, token_type: 'Bearer', expires_in: options.expiresIn ?? 120 });
+      }
+      magnusCalls.push(call);
+      return options.magnus ? options.magnus(call) : okAnswer();
+    }) as typeof fetch;
+    let invalidated = 0;
+    const tokens = { token: async () => 'fixture-service-token', invalidate: () => { invalidated++; } };
+    const delegation = new PersonTokenExchange({ tokenUrl: TOKEN_URL, clientId: 'ardentstudio-magnus', clientSecret: CLIENT_SECRET, fetch: fetcher, ...(options.now ? { now: options.now } : {}) });
+    const client = new MagnusClient({ baseUrl: 'https://magnus.example.com', tokens, delegation, fetch: fetcher });
+    return { client, delegation, exchanges, magnusCalls, invalidations: () => invalidated };
+  }
+  const bearer = (call: Call) => headers(call).get('authorization');
+  const refusal = (error: string, description?: string, status = 400) => () => Response.json({ error, ...(description ? { error_description: description } : {}) }, { status });
+
+  it('exchanges the person\'s own token as Studio\'s Magnus client and presents the result, with no acting-subject header', async () => {
+    const { client, exchanges, magnusCalls } = world();
+    const person = personToken('subject-operator');
+    await client.saveIdentity(REF, 'soul', { text: 'Soul', revision }, { person });
+    expect(exchanges).toHaveLength(1);
+    expect(exchanges[0]!.init).toMatchObject({ method: 'POST', redirect: 'error' });
+    expect(headers(exchanges[0]!).get('content-type')).toBe('application/x-www-form-urlencoded');
+    expect(Object.fromEntries(new URLSearchParams(String(exchanges[0]!.init.body)))).toEqual({
+      grant_type: TOKEN_EXCHANGE_GRANT, client_id: 'ardentstudio-magnus', client_secret: CLIENT_SECRET,
+      subject_token: 'fixture-person-token-of-subject-operator', subject_token_type: ACCESS_TOKEN_TYPE, requested_token_type: ACCESS_TOKEN_TYPE,
+      audience: 'magnus', scope: 'magnus:view magnus:operate magnus:admin',
+    });
+    expect(magnusCalls).toHaveLength(1);
+    expect(bearer(magnusCalls[0]!)).toBe(`Bearer ${delegatedToken('subject-operator', 1)}`);
+    // Magnus gets neither a header naming the person, nor the person's Studio token, nor Studio's client secret.
+    expect(headers(magnusCalls[0]!).has(ACTING_SUBJECT_HEADER)).toBe(false);
+    expect([...headers(magnusCalls[0]!).entries()].filter(([name]) => name !== 'authorization').flat().join(' ')).not.toContain('subject-operator');
+    const sent = JSON.stringify([...headers(magnusCalls[0]!).entries()]) + String(magnusCalls[0]!.init.body);
+    expect(sent).not.toContain('fixture-person-token-of-subject-operator');
+    expect(sent).not.toContain(CLIENT_SECRET);
+  });
+
+  it('uses the delegated token for every action and the configuration read, and the service token for other reads', async () => {
+    const { client, exchanges, magnusCalls } = world({ magnus: call => call.url.endsWith('/config') ? Response.json({ success: true, data: { text: 'execution: {}', revision } })
+      : call.init.method === 'GET' ? Response.json({ success: true, data: { version: '3.9.0', profile: 'lead', backend: 'llamacpp', tasks: 0, kind: 'soul', name: 'SOUL.md', text: 'Soul', revision } })
+      : Response.json({ success: true, data: { task_id: TASK, state: 'queued' } }) });
+    const person = personToken();
+    await client.status(REF, { person });
+    await client.identity(REF, 'soul', { person });
+    expect(exchanges).toHaveLength(0);
+    expect(magnusCalls.map(bearer)).toEqual(['Bearer fixture-service-token', 'Bearer fixture-service-token']);
+    await client.config(REF, { person });
+    await client.submitTask(REF, { prompt: 'Draft', idempotency_key: TASK }, { person });
+    await client.cancelTask(REF, TASK, { person });
+    expect(magnusCalls.slice(2).map(bearer)).toEqual(Array(3).fill(`Bearer ${delegatedToken('subject-operator', 1)}`));
+    // Studio's own work (no person) keeps the service token and its own reach.
+    await client.submitTask(REF, { prompt: 'Draft', idempotency_key: TASK });
+    await client.config(REF);
+    expect(magnusCalls.slice(5).map(bearer)).toEqual(['Bearer fixture-service-token', 'Bearer fixture-service-token']);
+    expect(exchanges).toHaveLength(1);
+    for (const call of magnusCalls) expect(headers(call).has(ACTING_SUBJECT_HEADER)).toBe(false);
+    expect(actsForPerson('POST', '/api/v1/ardent/agents')).toBe(true);
+    expect(actsForPerson('GET', '/api/v1/ardent/installations/node1/profiles/lead/config')).toBe(true);
+    for (const path of ['/api/v1/ardent/profiles', '/api/v1/ardent/installations/node1/profiles/lead/config/schema', '/api/v1/ardent/installations/node1/profiles/config',
+      '/api/v1/ardent/installations/node1/profiles/lead/tasks']) expect(actsForPerson('GET', path), path).toBe(false);
+  });
+
+  it('exchanges once per request and never reuses a token across requests or people', async () => {
+    const { client, exchanges, magnusCalls } = world();
+    // One request: several calls, also concurrent ones, share one exchange.
+    const first = personToken('subject-operator', 'fixture-person-token-of-subject-operator-request-1');
+    await Promise.all([client.saveIdentity(REF, 'soul', { text: 'Soul', revision }, { person: first }), client.saveIdentity(REF, 'identity', { text: 'Soul', revision }, { person: first })]);
+    await client.saveIdentity(REF, 'soul', { text: 'Soul', revision }, { person: first });
+    expect(exchanges).toHaveLength(1);
+    // The same person's next request, even with the very same token text, exchanges again.
+    const second = personToken('subject-operator', 'fixture-person-token-of-subject-operator-request-1');
+    await client.saveIdentity(REF, 'soul', { text: 'Soul', revision }, { person: second });
+    expect(exchanges).toHaveLength(2);
+    // Two people at once: each call carries its own person's token, never the other's.
+    const [alice, bob] = [personToken('subject-alice'), personToken('subject-bob')];
+    await Promise.all([...Array(4).keys()].map(index => client.saveIdentity(REF, 'soul', { text: 'Soul', revision }, { person: index % 2 ? bob : alice })));
+    expect(exchanges).toHaveLength(4);
+    const subjects = exchanges.slice(2).map(call => new URLSearchParams(String(call.init.body)).get('subject_token'));
+    expect(subjects.sort()).toEqual(['fixture-person-token-of-subject-alice', 'fixture-person-token-of-subject-bob']);
+    const lastFour = magnusCalls.slice(-4).map(bearer);
+    expect(lastFour.filter(value => /~subject-alice~/.test(value ?? ''))).toHaveLength(2);
+    expect(lastFour.filter(value => /~subject-bob~/.test(value ?? ''))).toHaveLength(2);
+    expect(lastFour.some(value => /subject-operator/.test(value ?? ''))).toBe(false);
+  });
+
+  it('never keeps a delegated token beyond its short life', async () => {
+    let now = 1_000_000;
+    const { client, exchanges, magnusCalls } = world({ now: () => now, expiresIn: 60 });
+    const person = personToken();
+    const save = () => client.saveIdentity(REF, 'soul', { text: 'Soul', revision }, { person });
+    await save();
+    now += 60_000 - DELEGATION_EXPIRY_MARGIN_MS - 1;
+    await save();
+    expect(exchanges).toHaveLength(1);
+    // Inside the margin before its end it is no longer handed out, even within the same request.
+    now += 1;
+    await save();
+    expect(exchanges).toHaveLength(2);
+    expect(magnusCalls.map(bearer)).toEqual([1, 1, 2].map(serial => `Bearer ${delegatedToken('subject-operator', serial)}`));
+    // A lifetime Oathweave would never issue is cut to fifteen minutes.
+    const long = world({ now: () => now, expiresIn: 86_400 });
+    const other = personToken();
+    await long.client.saveIdentity(REF, 'soul', { text: 'Soul', revision }, { person: other });
+    now += 15 * 60_000 - DELEGATION_EXPIRY_MARGIN_MS;
+    await long.client.saveIdentity(REF, 'soul', { text: 'Soul', revision }, { person: other });
+    expect(long.exchanges).toHaveLength(2);
+  });
+
+  it('fails closed with a clear error when Oathweave has no exchange policy yet, and never falls back to the service token', async () => {
+    for (const error of ['unauthorized_client', 'invalid_target', 'unsupported_grant_type']) {
+      const { client, exchanges, magnusCalls } = world({ oathweave: refusal(error, 'Client is not authorized for token exchange') });
+      const person = personToken();
+      const failure = await client.createAgent({ nodeId: 'node1', profile: 'mapper', soul_md: 'Soul', identity_md: 'Identity', model: { emberpath_alias: 'fixture' }, hivemem: true }, { person })
+        .then(() => undefined, (caught: unknown) => caught);
+      expect(failure, error).toBeInstanceOf(DelegationError);
+      expect(failure, error).not.toBeInstanceOf(MagnusError);
+      expect(failure).toMatchObject({ code: 'TOKEN_EXCHANGE_NOT_CONFIGURED', status: 409 });
+      expect((failure as Error).message).toMatch(/upgrade Oathweave/);
+      expect((failure as Error).message).toMatch(/IAM_TOKEN_EXCHANGE_POLICIES/);
+      expect((failure as Error).message).toContain('ardentstudio-magnus');
+      // Magnus was never called: not with the service token, and not with a header.
+      expect(magnusCalls).toHaveLength(0);
+      // A refusal is not remembered: the next call asks Oathweave again.
+      await expect(client.saveIdentity(REF, 'soul', { text: 'Soul', revision }, { person })).rejects.toBeInstanceOf(DelegationError);
+      expect(exchanges).toHaveLength(2);
+      expect(magnusCalls).toHaveLength(0);
+    }
+  });
+
+  it('explains the other refusals, and never puts a token or the client secret in an error', async () => {
+    const person = personToken();
+    const cases: Array<[Parameters<typeof world>[0], string, number, RegExp]> = [
+      [{ oathweave: refusal('invalid_scope', 'None of the requested permissions can be delegated') }, 'MAGNUS_ACCESS_REQUIRED', 403, /holds no Magnus permission/],
+      [{ oathweave: refusal('invalid_request', 'subject_token was not issued to this client') }, 'TOKEN_EXCHANGE_REFUSED', 409, /subject_token was not issued to this client.*subjectAudiences/],
+      [{ oathweave: refusal('invalid_request', 'subject_token is invalid, expired or revoked') }, 'TOKEN_EXCHANGE_REFUSED', 409, /Sign in again/],
+      [{ oathweave: refusal('invalid_client', undefined, 401) }, 'TOKEN_EXCHANGE_UNAVAILABLE', 503, /refused Studio's own Magnus client/],
+      [{ oathweave: () => new Response(`upstream said ${CLIENT_SECRET} fixture-person-token-of-subject-operator`, { status: 502 }) }, 'TOKEN_EXCHANGE_UNAVAILABLE', 503, /HTTP 502/],
+      [{ oathweave: () => { throw new TypeError('fetch failed'); } }, 'TOKEN_EXCHANGE_UNAVAILABLE', 503, /could not be reached/],
+      [{ oathweave: () => Response.json({ access_token: 'fixture-delegated', token_type: 'Bearer', expires_in: 120 }) }, 'TOKEN_EXCHANGE_UNAVAILABLE', 503, /cannot use/],
+      [{ oathweave: () => Response.json({ access_token: 'x'.repeat(70 * 1024), issued_token_type: ACCESS_TOKEN_TYPE, token_type: 'Bearer', expires_in: 120 }) }, 'TOKEN_EXCHANGE_UNAVAILABLE', 503, /cannot use|HTTP 200/],
+    ];
+    for (const [options, code, status, message] of cases) {
+      const { client, magnusCalls } = world(options);
+      const failure = await client.saveConfig(REF, { text: 'execution: {}', revision }, { person }).then(() => undefined, (caught: unknown) => caught) as DelegationError;
+      expect(failure, code).toBeInstanceOf(DelegationError);
+      expect(failure).toMatchObject({ code, status });
+      expect(failure.message).toMatch(message);
+      expect(magnusCalls, code).toHaveLength(0);
+      const shown = `${failure.message} ${JSON.stringify(failure)} ${inspect(failure, { depth: 6 })}`;
+      expect(shown).not.toContain(CLIENT_SECRET);
+      expect(shown).not.toContain('fixture-person-token-of-subject-operator');
+    }
+  });
+
+  it('exchanges again once when Magnus answers 401 for a delegated token, and leaves the service token alone', async () => {
+    let answers = 0;
+    const { client, exchanges, magnusCalls, invalidations } = world({ magnus: () => ++answers === 1 ? Response.json({ success: false, error: { code: 'UNAUTHORIZED', message: 'expired' } }, { status: 401 }) : okAnswer() });
+    await client.saveIdentity(REF, 'soul', { text: 'Soul', revision }, { person: personToken() });
+    expect(exchanges).toHaveLength(2);
+    expect(magnusCalls.map(bearer)).toEqual([1, 2].map(serial => `Bearer ${delegatedToken('subject-operator', serial)}`));
+    expect(invalidations()).toBe(0);
+    // A second 401 is the answer: no loop.
+    const stubborn = world({ magnus: () => Response.json({ success: false, error: { code: 'UNAUTHORIZED', message: 'expired' } }, { status: 401 }) });
+    await expect(stubborn.client.saveIdentity(REF, 'soul', { text: 'Soul', revision }, { person: personToken() })).rejects.toMatchObject({ status: 401 });
+    expect(stubborn.magnusCalls).toHaveLength(2);
+    expect(stubborn.exchanges).toHaveLength(2);
+  });
+
+  it('cannot act for a person without an exchange or without the person\'s token', async () => {
+    const { calls, fetcher } = recorder(okAnswer);
+    const bare = new MagnusClient({ baseUrl: 'https://magnus.example.com', tokens: fixedTokens, fetch: fetcher });
+    await expect(bare.saveIdentity(REF, 'soul', { text: 'Soul', revision }, { person: personToken() })).rejects.toMatchObject({ name: 'DelegationError', code: 'TOKEN_EXCHANGE_UNAVAILABLE' });
+    const { client, exchanges, magnusCalls } = world();
+    await expect(client.submitPreview(REF, { prompt: 'Hello' }, {})).rejects.toMatchObject({ code: 'PERSON_TOKEN_REQUIRED' });
+    await expect(client.addDevelopmentNote(REF, { kind: 'note', title: 'T', body: 'B' }, {})).rejects.toMatchObject({ code: 'PERSON_TOKEN_REQUIRED' });
+    await expect(client.resumeAgentOperation('op-1', {})).rejects.toMatchObject({ code: 'PERSON_TOKEN_REQUIRED' });
+    expect([calls.length, exchanges.length, magnusCalls.length]).toEqual([0, 0, 0]);
+  });
+
+  it('keeps the person\'s token out of anything that prints or serializes it, and refuses a plain HTTP token endpoint', () => {
+    const person = personToken('subject-operator', 'fixture-person-token-never-shown');
+    expect(person.reveal()).toBe('fixture-person-token-never-shown');
+    for (const shown of [JSON.stringify(person), JSON.stringify({ context: { person } }), String(person), `${person}`, inspect(person, { depth: 6, showHidden: true }), inspect({ person }), Object.keys(person).join(',')])
+      expect(shown).not.toContain('never-shown');
+    expect(JSON.parse(JSON.stringify(person))).toEqual({ subject: 'subject-operator' });
+    for (const tokenUrl of ['http://identity.example.com/api/v1/oauth/token', 'http://127.0.0.1:4200/api/v1/oauth/token', 'https://user:secret@identity.example.com/token'])
+      expect(() => new PersonTokenExchange({ tokenUrl, clientId: 'c', clientSecret: CLIENT_SECRET })).toThrow(/https/);
+    expect(() => new PersonTokenExchange({ tokenUrl: 'http://127.0.0.1:4200/api/v1/oauth/token', clientId: 'c', clientSecret: CLIENT_SECRET, allowInsecureLoopback: true })).not.toThrow();
   });
 });
 

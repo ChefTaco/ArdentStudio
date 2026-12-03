@@ -11,6 +11,7 @@ import {
 import type { JWTVerifyGetKey } from 'jose';
 import { ARDENT_STUDIO_AUDIENCE, type ArdentStudioPermission } from '../shared/browser.js';
 import { effectivePermissions, linkFor, type IdentityLink } from './links.js';
+import type { PersonToken } from './person-token.js';
 
 export interface OathweaveOptions {
   issuer: string;
@@ -61,6 +62,11 @@ export interface Principal {
   roles?: readonly string[];
   /** Token expiry in epoch seconds. Streams close at this time. */
   expiresAt: number;
+  /**
+   * A person's own token, for the request it arrived on (the router sets it). Studio exchanges it at
+   * Oathweave to act for the person in Magnus. Absent for a service and for work without a request.
+   */
+  person?: PersonToken;
 }
 
 /** The token is valid but its subject has no explicit link, so the person has no Studio access. */
