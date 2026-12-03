@@ -33,7 +33,7 @@ All notable changes to this project are documented here. The format follows
      (`subjectAudiences` `["ardentstudio"]`, audience `magnus`, permissions `magnus:view`,
      `magnus:operate`, `magnus:admin`), then restart Oathweave. A client provisioned through
      `IAM_MACHINE_CLIENT_SECRETS`, as in a Hive suite, needs nothing else, on the Oathweave release
-     after 2.9.3: each start gives it the token-exchange grant while the entry exists. Upgrade
+     after 2.9.3: Oathweave exchanges for it while the entry exists. Upgrade
      Oathweave to that release first; 2.9.3 and earlier cannot exchange for such a client. A client
      registered by hand also needs the token-exchange grant on its record (Oathweave 2.5.0 or later).
   3. ArdentStudio.

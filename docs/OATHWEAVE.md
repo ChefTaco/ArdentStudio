@@ -126,14 +126,15 @@ The Magnus machine client needs an entry under its ID in Oathweave's
 is the most a delegated token may carry (never add `magnus:terminal`); `lifetimeSeconds` may be 30 to
 900. Restart Oathweave after changing it.
 
-How the client gets Oathweave's token-exchange grant
+What else the client needs for the token-exchange grant
 (`urn:ietf:params:oauth:grant-type:token-exchange`) depends on how it was registered:
 
 - **Provisioned through `IAM_MACHINE_CLIENT_SECRETS`** (as the Hive suite does): the policy entry
-  is all there is to do. From the Oathweave release after 2.9.3, each start gives such a client the
-  grant while the entry exists and takes it away when the entry is gone. Oathweave 2.9.3 and earlier
-  cannot exchange for such a client at all (do not add the grant to its record by hand: those
-  releases then refuse to start), so upgrade Oathweave first.
+  is all there is to do. From the Oathweave release after 2.9.3, Oathweave exchanges for such a
+  client while the entry exists, and stops at the first start without it; the client's stored
+  record stays a `client_credentials` client. Oathweave 2.9.3 and earlier cannot exchange for such
+  a client at all (do not add the grant to its record by hand: those releases then refuse to
+  start), so upgrade Oathweave first.
 - **Registered by hand** (the Oathweave console or its client API): also put the grant in the
   client's grant types. Any Oathweave from 2.5.0 exchanges for it.
 
