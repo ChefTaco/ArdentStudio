@@ -8,6 +8,39 @@ All notable changes to this project are documented here. The format follows
 
 ### Security
 
+- Studio no longer tells Magnus who a person is. For work a signed-in person asks for in Magnus (New
+  Agent, agent definitions, Apply, catalog skill installs, the Cognitive Lab's operator actions,
+  previews, development notes, studies and challenges), Studio now exchanges that person's own token
+  at Oathweave (OAuth 2.0 Token Exchange, RFC 8693) for a short-lived one addressed to Magnus, which
+  names the person as subject and Studio's Magnus client as the actor, and presents it as the bearer
+  token. Magnus decides by the person's own Magnus link and role. Studio used to name the person in an
+  `x-acting-subject` header beside its service token; it sends that header no more. The exchange runs
+  once per request, its result is never kept for another request, another person or background work,
+  and it is never stored or logged. Reads (agent lists, status, tasks, artifacts, identity) and all
+  background work (team turns, recovery, imports, the operation relay) keep the service token and get
+  the service identity's own reach. When Oathweave refuses the exchange, Studio fails closed with
+  `409 TOKEN_EXCHANGE_NOT_CONFIGURED`, `403 MAGNUS_ACCESS_REQUIRED`, `409 TOKEN_EXCHANGE_REFUSED` or
+  `503 TOKEN_EXCHANGE_UNAVAILABLE` and a message that says what to do; it never falls back to the
+  service token. See [docs/OATHWEAVE.md](docs/OATHWEAVE.md#acting-for-a-person-in-magnus-token-exchange).
+
+  **Upgrade note.** No new ArdentStudio setting and no database migration; the exchange uses
+  `ARDENT_STUDIO_MAGNUS_CLIENT_ID`, `ARDENT_STUDIO_MAGNUS_CLIENT_SECRET` and
+  `ARDENT_STUDIO_OATHWEAVE_TOKEN_URL`. Upgrade in this order:
+  1. Magnus, to the release that accepts exchanged tokens on its Ardent bridge and no longer reads
+     `x-acting-subject`. Do this first: an earlier Magnus would take an exchanged token for the
+     person's own sign-in on every route.
+  2. Oathweave (2.5.0 or later): give the Magnus machine client the token-exchange grant and add its
+     `IAM_TOKEN_EXCHANGE_POLICIES` entry (`subjectAudiences` `["ardentstudio"]`, audience `magnus`,
+     permissions `magnus:view`, `magnus:operate`, `magnus:admin`), then restart Oathweave.
+  3. ArdentStudio.
+
+  A person now needs a Magnus permission in Oathweave as well as the Magnus account link:
+  `magnus:admin` for the ADMIN actions, any Magnus permission for previews, development notes and
+  studies. Until step 2 is done those actions answer `409 TOKEN_EXCHANGE_NOT_CONFIGURED`; projects,
+  team turns, reviews and reads are unaffected. An ArdentStudio before this release keeps its ADMIN
+  actions against the new Magnus only while Magnus runs with its deprecated
+  `MAGNUS_ARDENT_ACTING_SUBJECT_HEADER=legacy`.
+
 - Agents follow project membership. The `/agents/{agentRef}/…` routes (presentation, drafts, preview,
   development records and comments, Cognitive Lab reads) now need a role in at least one project where
   the agent holds a role: viewer to read, editor to change its presentation, run a preview or comment

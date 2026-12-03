@@ -45,7 +45,7 @@ HiveXUI /studio/*  ── user token (audience ardentstudio) ──▶  ArdentSt
                                                                project event feed (SSE)
                                                                   │ service identity (client_credentials)
                                      ┌────────────────────────────┴───────────────────────────┐
-                                     ▼ audience magnus, x-acting-subject                      ▼ audience hivemem
+                                     ▼ audience magnus; a person's exchanged token             ▼ audience hivemem
                           Magnus control API /api/v1/ardent/*                    HiveMem /v1/workspaces,
                           ── node agent ──▶ Ardent profile API                   /v1/knowledge/sources/sync
 ```
@@ -53,7 +53,9 @@ HiveXUI /studio/*  ── user token (audience ardentstudio) ──▶  ArdentSt
 - **ArdentStudio owns** projects, templates, team revisions, the transcript, decisions, the Studio
   task mirror, deliverables, review records, exports, drafts, presentation and the event feed.
 - **Magnus owns** the fleet, profile lifecycle and all agent access. ArdentStudio calls it with its
-  own Oathweave service identity and forwards the acting person's subject in `x-acting-subject`.
+  own Oathweave service identity. For work a person asked for it presents that person's own token,
+  exchanged at Oathweave for one addressed to Magnus ([token exchange](docs/OATHWEAVE.md#acting-for-a-person-in-magnus-token-exchange)),
+  so Magnus decides by the person's own Magnus role.
 - **Ardent owns** execution, sessions, journals, live reply text, artifacts and identity history.
 - **HiveMem owns** project knowledge (one workspace per project) and agent memory.
 

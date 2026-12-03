@@ -43,6 +43,12 @@ HiveMem back in line.
   refuses to start on a database written by a newer version: upgrade instead of downgrading.
 - A signed suite upgrade across schema 17 stops Studio and invokes `ardent-studio migrate --backup-dir /data/migration-backups` on its rehearsal and live stores. Each pending migration run first saves the SQLite database and verifies its referenced blobs. Repeating the command on current data leaves it untouched. Roll back with the matching full pre-upgrade backup.
 - Back up before upgrading.
+- Acting for people in Magnus needs Oathweave token exchange. Upgrade in this order: Magnus (to the
+  release that accepts exchanged tokens on its Ardent bridge only), then the Oathweave policy and grant
+  for the Magnus client, then ArdentStudio ([what to configure](OATHWEAVE.md#oathweave-configuration)).
+  Without the policy, agent changes, previews, development notes, studies and New Agent answer
+  `409 TOKEN_EXCHANGE_NOT_CONFIGURED`; everything Studio does as itself keeps working. No new
+  ArdentStudio setting and no database migration.
 
 ## Health
 
