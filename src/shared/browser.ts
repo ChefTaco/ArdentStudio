@@ -2051,6 +2051,8 @@ export interface ArdentStudioBrowserRoute {
   events?: Readonly<Record<string, z.ZodType>>;
   /** The project role this route needs, when it differs from projectRoleOf's default. */
   projectRole?: ProjectRole;
+  /** The role an /agents/{agentRef}/… route needs in a project where the agent holds a role, when not viewer. See agentRoleOf. */
+  agentRole?: ProjectRole;
   note?: string;
 }
 
@@ -2129,12 +2131,12 @@ export const ardentStudioBrowserRoutes: readonly ArdentStudioBrowserRoute[] = [
   { method: 'POST', path: '/agents', requestBody: 'json', request: newAgentRequestSchema, response: agentOperationResponseSchema, permissions: AGENTS_ADMIN, idempotent: true, successStatus: 201, note: 'Magnus New Agent with the acting person: Magnus also requires that person to be a Magnus ADMIN (403 ACTING_ADMIN_REQUIRED). The agent always gets HiveMem. An emberpath_alias model needs the write-only emberpath_client_key: 400 EMBERPATH_KEY_REQUIRED without it, 409 EMBERPATH_NOT_EXPLICIT, 422 EMBERPATH_KEY_INVALID, EMBERPATH_KEY_FORBIDDEN or EMBERPATH_ALIAS_UNAVAILABLE; it is never stored or returned. Progress is relayed as agent.operation.updated on project_id\'s stream.' },
   { method: 'GET', path: '/agents/operations/{operationId}', response: agentOperationResponseSchema, permissions: READ, idempotent: false, note: 'Operations started from Studio. Magnus\'s current view, or the last relayed one when Magnus is unreachable.' },
   { method: 'GET', path: '/agents/{agentRef}/presentation', response: presentationSchema, permissions: READ, idempotent: false },
-  { method: 'PUT', path: '/agents/{agentRef}/presentation', requestBody: 'json', request: putPresentationRequestSchema, response: presentationSchema, permissions: WRITE, idempotent: true, note: 'Studio-only display name and portrait; the agent itself is unchanged.' },
+  { method: 'PUT', path: '/agents/{agentRef}/presentation', requestBody: 'json', request: putPresentationRequestSchema, response: presentationSchema, permissions: WRITE, idempotent: true, agentRole: 'editor', note: 'Studio-only display name and portrait; the agent itself is unchanged.' },
   { method: 'GET', path: '/agents/{agentRef}/draft', response: agentDraftResponseSchema, permissions: READ, idempotent: false, note: 'The calling person\'s draft.' },
   { method: 'PUT', path: '/agents/{agentRef}/draft', requestBody: 'json', request: putAgentDraftRequestSchema, response: agentDraftResponseSchema, permissions: WRITE, idempotent: true },
   { method: 'DELETE', path: '/agents/{agentRef}/draft', response: agentDraftResponseSchema, permissions: WRITE, idempotent: true },
   {
-    method: 'POST', path: '/agents/{agentRef}/preview', requestBody: 'json', request: previewRequestSchema, response: null, permissions: WRITE, idempotent: false,
+    method: 'POST', path: '/agents/{agentRef}/preview', requestBody: 'json', request: previewRequestSchema, response: null, permissions: WRITE, idempotent: false, agentRole: 'editor',
     events: { 'preview.accepted': previewAcceptedEventSchema, 'preview.text': previewTextEventSchema, 'preview.delta': previewTextEventSchema, 'preview.event': previewJournalEventSchema, 'preview.done': previewDoneEventSchema, 'preview.error': previewErrorEventSchema },
     note: 'Streams a side-effect-free Ardent preview task (no memory writes, no mission tools, no identity changes, artifacts expire). Needs the agent\'s Magnus node agent at studio level 2: otherwise 409 PREVIEW_UNAVAILABLE. Sending x-idempotency-key again streams the same preview task.',
   },
@@ -2155,7 +2157,7 @@ export const ardentStudioBrowserRoutes: readonly ArdentStudioBrowserRoute[] = [
   { method: 'POST', path: '/agents/{agentRef}/cognition/challenges', requestBody: 'json', request: cognitionChallengeRequestSchema, response: cognitionChallengeResponseSchema, permissions: AGENTS_ADMIN, idempotent: true, successStatus: 201, note: '409 LUCENT_CONFLICT when the revision is not its lineage\'s head; 409 CHALLENGE_PACKET_UNAVAILABLE when Lucent would not score the packet for this belief (write a challenge task instead).' },
   { method: 'POST', path: '/agents/{agentRef}/cognition/challenges/{taskId}/score', requestBody: 'json', request: cognitionChallengeScoreRequestSchema, response: cognitionChallengeScoreSchema, permissions: AGENTS_ADMIN, idempotent: true, note: 'Magnus lucent-challenge: Lucent\'s evidence for a completed packet challenge (it scores on completion; this reads or completes it). 409 CHALLENGE_NOT_SCORED when Lucent has no score.' },
   { method: 'GET', path: '/agents/{agentRef}/development', query: developmentQuerySchema, response: developmentResponseSchema, permissions: READ, idempotent: false },
-  { method: 'POST', path: '/agents/{agentRef}/development/{recordId}/comments', requestBody: 'json', request: createDevelopmentCommentRequestSchema, response: createDevelopmentCommentResponseSchema, permissions: WRITE, idempotent: true, successStatus: 201 },
+  { method: 'POST', path: '/agents/{agentRef}/development/{recordId}/comments', requestBody: 'json', request: createDevelopmentCommentRequestSchema, response: createDevelopmentCommentResponseSchema, permissions: WRITE, idempotent: true, successStatus: 201, agentRole: 'editor' },
 
   // Room
   { method: 'GET', path: '/projects/{projectId}/layout', response: layoutResponseSchema, permissions: READ, idempotent: false },
@@ -2244,4 +2246,14 @@ export function projectRoleOf(route: Pick<ArdentStudioBrowserRoute, 'path' | 'pe
   if (!param) return undefined;
   const role = route.projectRole ?? (route.permissions.some(permission => PROJECT_WRITE_PERMISSIONS.includes(permission)) ? 'editor' : 'viewer');
   return { param, role };
+}
+
+/**
+ * The role an /agents/{agentRef}/… route needs in at least one project where that agent holds a role (in the
+ * published or the draft team), or undefined for other routes. Reads need viewer; a route names editor with
+ * agentRole. An agent that holds no role anywhere is open to the route's permissions alone, and a Studio admin
+ * passes everywhere.
+ */
+export function agentRoleOf(route: Pick<ArdentStudioBrowserRoute, 'path' | 'agentRole'>): { role: ProjectRole } | undefined {
+  return route.path.startsWith('/agents/{agentRef}/') ? { role: route.agentRole ?? 'viewer' } : undefined;
 }

@@ -139,6 +139,20 @@ person holding `ardentstudio:agents:admin`, can limit it to listed members with
   to people who can see a project that references them (or when an agent portrait uses them), agent
   role lists and `?agentRef=` show only visible projects, `GET /agents/operations/:id` of a project
   operation needs its project, and `project_id` on `POST /agents` and template deploys needs editor.
+- Agents follow their projects. Every `/agents/:ref/…` route needs a role in at least one project
+  where the agent holds a role, in the published or the draft team: `viewer` for reads and for the
+  caller's own draft, `editor` for `PUT …/presentation`, `POST …/preview` and
+  `POST …/development/:recordId/comments` (the contract publishes it as `x-agent-role`,
+  `agentRoleOf()` in `browser.ts`). An agent that holds roles only in projects the caller cannot see
+  answers `404 NOT_FOUND`; too low a role answers `403 PROJECT_ROLE_REQUIRED`. An agent that holds no
+  role anywhere (one New Agent just created, or one nobody has assigned) is open to the route's
+  permissions alone, and a Studio admin passes everywhere. `GET /agents` still lists every profile
+  Magnus manages, with only the roles of visible projects.
+- Such an agent cannot be given a role or asked for a proposal either: `PUT /projects/:id/team/draft`,
+  `POST …/team/validate` with a `body` and `POST …/team/propose` with `agent_ref` answer
+  `403 AGENT_RESTRICTED` (`details.agents`) for an agent that holds roles only in projects the caller
+  cannot see. A member of one of its projects, or an administrator, can assign it. Roles saved
+  earlier are kept.
 - Studio has no route that queries HiveMem knowledge for people. A project's workspace is owned by
   Studio's HiveMem service identity, and HiveMem limits it to its own members; Studio does not add people
   to it.

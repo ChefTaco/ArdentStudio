@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseSseStream, type SseEvent } from '@hivemagnus/hive-common/sse';
 import { ARDENT_STUDIO_API_PREFIX, PEOPLE_SEARCH_LIMIT, projectMembersResponseSchema } from '../src/shared/browser.js';
-import { createProject, createTestContext, json, LINKS, NOT_ADMIN, profile, publishTeam, type TestContext } from './helpers.js';
+import { createProject, createTestContext, json, LINKS, NOT_ADMIN, profile, publishTeam, teamRole, type TestContext } from './helpers.js';
 
 let ctx: TestContext;
 const open: Array<() => void> = [];
@@ -255,5 +255,91 @@ describe('GET /people', () => {
     expect(all.truncated).toBe(false);
     expect((await search('  ')).people).toHaveLength(63);
     expect((await ctx.call('GET', `/people?q=${'x'.repeat(201)}`, { token: admin })).status).toBe(400);
+  });
+});
+
+describe('agents of restricted projects', () => {
+  const LEAD = 'node1~lead';
+  const FREE = 'node3~fresh';
+  const draftWith = (projectId: string, token: string, agentRef: string) => ctx.call('PUT', `/projects/${projectId}/team/draft`, { token,
+    body: { base_revision: ctx.store.team.pointers(projectId).current, body: { roles: [teamRole('lead', 'Story Lead', agentRef, { coordinator: true })], relationships: [], stages: [] } } });
+
+  it('opens an agent only to people of a project where it holds a role, and its changes to editors there', async () => {
+    ctx = await createTestContext();
+    ctx.magnus.studio.set('node1', 2);
+    ctx.magnus.profiles = [profile('node1', 'lead'), profile('node1', 'scout'), profile('node2', 'mapper'), profile('node3', 'fresh')];
+    const { owner, member, reviewer, admin } = await people();
+    const project = await createProject(ctx);
+    await publishTeam(ctx, project.id);
+    expect((await restrict(project.id, owner, [{ kind: 'subject', subject: 'subject-operator', role: 'owner' }, { kind: 'oathweave_role', name: 'studio-reviewers', role: 'viewer' }])).status).toBe(200);
+    const comment = { body_md: 'Noted.', relay_to_agent: true };
+    const presentation = { display_name: 'Renamed', portrait: null, avatar_file_id: null };
+
+    // Someone outside the project: the agent's records do not exist for them, and nothing is asked of Magnus or the agent.
+    const before = ctx.magnus.calls.length;
+    for (const [method, path, body] of [
+      ['GET', '/presentation'], ['GET', '/draft'], ['GET', '/development'], ['GET', '/cognition'], ['GET', '/cognition/lab'], ['GET', '/cognition/beliefs'],
+      ['GET', '/cognition/strategies'], ['GET', '/cognition/reviews'], ['PUT', '/presentation', presentation], ['PUT', '/draft', { draft: { soul: 'Mine now.' } }], ['DELETE', '/draft'],
+      ['POST', '/preview', { prompt: 'Tell me what you are working on.' }], ['POST', '/development/rec_1/comments', comment],
+    ] as const) {
+      const refused = await ctx.call(method, `/agents/${LEAD}${path}`, { token: member, ...(body ? { body } : {}) });
+      expect(refused.status, `${method} ${path}`).toBe(404);
+      expect((await json(refused)).error).toEqual({ code: 'NOT_FOUND', message: 'Agent not found' });
+    }
+    expect(ctx.magnus.calls.slice(before).filter(call => call.path.includes('/lead/'))).toEqual([]);
+    expect(ctx.store.agents.presentation(LEAD)).toBeUndefined();
+    expect(ctx.store.agents.draft(LEAD, 'member')).toBeUndefined();
+
+    // A viewer of the project reads the agent and keeps a draft of their own, and changes nothing the team sees.
+    expect((await ctx.call('GET', `/agents/${LEAD}/development`, { token: reviewer })).status).toBe(200);
+    expect((await ctx.call('GET', `/agents/${LEAD}/presentation`, { token: reviewer })).status).toBe(200);
+    expect((await ctx.call('PUT', `/agents/${LEAD}/draft`, { token: reviewer, body: { draft: { soul: 'A thought.' } } })).status).toBe(200);
+    for (const [method, path, body] of [['PUT', '/presentation', presentation], ['POST', '/preview', { prompt: 'Hello.' }], ['POST', '/development/rec_1/comments', comment]] as const) {
+      const refused = await ctx.call(method, `/agents/${LEAD}${path}`, { token: reviewer, body });
+      expect(refused.status, `${method} ${path}`).toBe(403);
+      expect((await json(refused)).error).toMatchObject({ code: 'PROJECT_ROLE_REQUIRED', details: { required: 'editor', role: 'viewer' } });
+    }
+    expect(ctx.magnus.calls.some(call => call.path.endsWith('/actions/development-note'))).toBe(false);
+
+    // The project's owner and a Studio admin work with it as before.
+    expect((await ctx.call('PUT', `/agents/${LEAD}/presentation`, { token: owner, body: presentation })).status).toBe(200);
+    expect((await json(await ctx.call('POST', `/agents/${LEAD}/development/rec_1/comments`, { token: owner, body: comment }))).relayed).toBe(true);
+    expect((await ctx.call('GET', `/agents/${LEAD}/development`, { token: admin })).status).toBe(200);
+
+    // An agent without a role anywhere (one New Agent just created) stays open to the route's permissions.
+    expect((await ctx.call('GET', `/agents/${FREE}/presentation`, { token: member })).status).toBe(200);
+    expect((await ctx.call('PUT', `/agents/${FREE}/presentation`, { token: member, body: presentation })).status).toBe(200);
+    expect((await ctx.call('GET', `/agents/${FREE}/development`, { token: member })).status).toBe(200);
+  });
+
+  it('refuses a role, a validation and a proposal request for an agent the caller cannot see', async () => {
+    ctx = await createTestContext();
+    ctx.magnus.profiles = [profile('node1', 'lead'), profile('node1', 'scout'), profile('node2', 'mapper'), profile('node3', 'fresh')];
+    const { owner, member } = await people();
+    const project = await createProject(ctx);
+    await publishTeam(ctx, project.id);
+    expect((await restrict(project.id, owner, [{ kind: 'subject', subject: 'subject-operator', role: 'owner' }])).status).toBe(200);
+    const created = await ctx.call('POST', '/projects', { token: member, body: { name: 'Side project', brief_md: 'Mine.' } });
+    const mine = (await json(created)).id as string;
+    const restricted = { code: 'AGENT_RESTRICTED', details: { agents: [LEAD] } };
+
+    const refused = await draftWith(mine, member, LEAD);
+    expect(refused.status).toBe(403);
+    expect((await json(refused)).error).toMatchObject(restricted);
+    expect(ctx.store.team.projectsForAgent(LEAD)).toEqual(new Set([project.id]));
+    const validated = await ctx.call('POST', `/projects/${mine}/team/validate`, { token: member, body: { body: { roles: [teamRole('lead', 'Story Lead', LEAD)], relationships: [], stages: [] } } });
+    expect((await json(validated)).error).toMatchObject(restricted);
+    const proposed = await ctx.call('POST', `/projects/${mine}/team/propose`, { token: member, body: { agent_ref: LEAD } });
+    expect(proposed.status).toBe(403);
+    expect((await json(proposed)).error).toMatchObject(restricted);
+    expect(ctx.magnus.tasks.size).toBe(0);
+    expect((await ctx.call('GET', `/agents/${LEAD}/development`, { token: member })).status).toBe(404);
+
+    // An agent nobody has assigned yet, and one a visible project already uses, can be assigned.
+    expect((await draftWith(mine, member, FREE)).status).toBe(200);
+    const open = await createProject(ctx, { name: 'Open project' });
+    expect((await draftWith(open.id, owner, LEAD)).status).toBe(200);
+    expect((await draftWith(mine, member, LEAD)).status).toBe(200);
+    expect((await ctx.call('GET', `/agents/${LEAD}/development`, { token: member })).status).toBe(200);
   });
 });

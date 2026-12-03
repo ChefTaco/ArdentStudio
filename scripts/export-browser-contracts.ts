@@ -14,7 +14,7 @@ import { z } from 'zod';
 import * as contract from '../src/shared/browser.js';
 import {
   ARDENT_STUDIO_API_PREFIX, ARDENT_STUDIO_AUDIENCE, ARDENT_STUDIO_PERMISSIONS, ardentStudioBrowserContractVersion, ardentStudioBrowserRoutes,
-  errorResponseSchema, IDEMPOTENCY_HEADER, projectRoleOf, UPLOAD_MIME_TYPES, type ArdentStudioBrowserRoute,
+  agentRoleOf, errorResponseSchema, IDEMPOTENCY_HEADER, projectRoleOf, UPLOAD_MIME_TYPES, type ArdentStudioBrowserRoute,
 } from '../src/shared/browser.js';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -140,6 +140,8 @@ function operation(route: ArdentStudioBrowserRoute): Json {
   if (route.accept === 'any') result['x-accept'] = 'any';
   const scope = projectRoleOf(route);
   if (scope) result['x-project-role'] = scope.role;
+  const agentScope = agentRoleOf(route);
+  if (agentScope) result['x-agent-role'] = agentScope.role;
   if (route.note) result.description = route.note;
   if (route.permissions.length) result.security = [{ oathweave: [] }];
   else result.security = [];

@@ -6,10 +6,10 @@ import { AccessDenied, type Authenticator, type Principal } from '../auth/authen
 import type { ProjectAccess } from '../auth/project-access.js';
 import type { Store } from '../db/store.js';
 import {
-  ARDENT_STUDIO_API_PREFIX, ardentStudioBrowserRoutes, IDEMPOTENCY_HEADER, idempotencyKeySchema, projectRoleOf, WRITE_ONLY_REQUEST_FIELDS,
+  agentRefSchema, agentRoleOf, ARDENT_STUDIO_API_PREFIX, ardentStudioBrowserRoutes, IDEMPOTENCY_HEADER, idempotencyKeySchema, projectRoleOf, WRITE_ONLY_REQUEST_FIELDS,
   type ArdentStudioBrowserRoute, type ProjectScopedParam,
 } from '../shared/browser.js';
-import { requireProjectRole } from './deps.js';
+import { requireAgentRole, requireProjectRole } from './deps.js';
 import type { AppEnv } from './env.js';
 import { ApiError } from './errors.js';
 
@@ -123,6 +123,7 @@ export function createRouter(app: Hono<AppEnv>, deps: { store: Store; authentica
   return function register(method: ArdentStudioBrowserRoute['method'], path: string, handler: RouteHandler): void {
     const route = routeDefinition(method, path);
     const scope = projectRoleOf(route);
+    const agentScope = agentRoleOf(route);
     app.on(method, honoPath(path), async c => {
       const principal = route.permissions.length ? await authenticateRequest(c, deps.authenticate, route.permissions, { accept: route.accept ?? 'user', orPermission: route.orPermission }) : undefined;
       c.set('principal', principal);
@@ -132,6 +133,11 @@ export function createRouter(app: Hono<AppEnv>, deps: { store: Store; authentica
         const value = c.req.param(scope.param);
         const projectId = value ? deps.store.members.projectOf(scope.param, value) : undefined;
         if (projectId && deps.store.members.get(projectId)) requireProjectRole(deps.access, principal, projectId, scope.role, RECORD_NAMES[scope.param]);
+      }
+      // An agent is reached through the projects it holds a role in. A malformed reference is the handler's 404.
+      if (agentScope && principal) {
+        const ref = agentRefSchema.safeParse(c.req.param('agentRef'));
+        if (ref.success) requireAgentRole(deps.access, principal, ref.data, agentScope.role);
       }
 
       let idempotencyKey: string | undefined;

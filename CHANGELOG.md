@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Security
+
+- Agents follow project membership. The `/agents/{agentRef}/…` routes (presentation, drafts, preview,
+  development records and comments, Cognitive Lab reads) now need a role in at least one project where
+  the agent holds a role: viewer to read, editor to change its presentation, run a preview or comment
+  on a development record. An agent that works only in projects limited to members the caller is not
+  one of answers 404, and cannot be given a role (`PUT …/team/draft`, `POST …/team/validate`) or asked
+  for a team proposal from another project (403 `AGENT_RESTRICTED`). An agent without any role, such
+  as one New Agent just created, and Studio admins are unaffected. **Upgrade note:** nothing to
+  migrate. People who used Agent Studio on an agent of a members-only project they do not belong to
+  lose that access; add them to the project, or give the agent a role in a project they can see.
+  Roles saved before the upgrade are kept.
+
 ## [0.12.0] - 2026-12-02
 
 - Pin the published Magnus 4.4.0 service contract for isolated previews. The suite can now invoke `migrate --backup-dir` on the stopped Studio store to verify a database and blob backup before applying schema changes.

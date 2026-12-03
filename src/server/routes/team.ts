@@ -9,18 +9,33 @@ import {
 } from '../../shared/browser.js';
 import { ProposalError } from '../../team/proposals.js';
 import { teamState, validateAssignment } from '../../team/service.js';
-import { actorOf, requireActive, requireProject, type AppDeps } from '../deps.js';
+import type { Principal } from '../../auth/authenticator.js';
+import { actorOf, requireActive, requireProject, type RouteDeps } from '../deps.js';
 import { ApiError, notFound } from '../errors.js';
 import type { createRouter } from '../routing.js';
 import { checkTemplateBody, requireTemplate } from './templates.js';
 
 type TeamBodyInput = z.infer<typeof teamDraftBodySchema>;
 
-export function teamRoutes(register: ReturnType<typeof createRouter>, deps: AppDeps): void {
+export function teamRoutes(register: ReturnType<typeof createRouter>, deps: RouteDeps): void {
   const { store } = deps;
 
-  /** Resolve bindings and check knowledge references. Does not write. */
-  const resolveBody = (project: Project, input: TeamBodyInput): TeamBody => {
+  /**
+   * An agent that holds roles only in projects the caller cannot see is not theirs to assign or ask: a role here
+   * would open its records to this project's people. An agent without any role, or with one in a project the caller
+   * can see (this one included), passes.
+   */
+  const requireAssignable = (principal: Principal | undefined, refs: readonly string[]): void => {
+    if (!principal) throw new ApiError(401, 'UNAUTHENTICATED', 'A bearer token is required');
+    const restricted = [...new Set(refs)].filter(ref => deps.access.agentRole(principal, ref) === null);
+    if (restricted.length) {
+      throw new ApiError(403, 'AGENT_RESTRICTED', 'An agent that works only in projects you are not a member of cannot be used here. Ask an owner of one of its projects, or an administrator.', { agents: restricted });
+    }
+  };
+
+  /** Resolve bindings and check knowledge references and that the caller may assign each agent. Does not write. */
+  const resolveBody = (project: Project, input: TeamBodyInput, principal: Principal | undefined): TeamBody => {
+    requireAssignable(principal, input.roles.flatMap(role => role.agent_ref ? [role.agent_ref] : []));
     const projectFiles = new Set(store.files.list(project.id).map(file => file.id));
     for (const role of input.roles) {
       const foreign = role.knowledge.filter(id => !projectFiles.has(id));
@@ -52,7 +67,7 @@ export function teamRoutes(register: ReturnType<typeof createRouter>, deps: AppD
       const version = store.templates.version(input.source_template.template_id, input.source_template.version);
       if (!version || version.kind !== 'team') throw new ApiError(422, 'UNKNOWN_TEMPLATE', 'source_template is not a team template version');
     }
-    const resolved = resolveBody(project, input.body);
+    const resolved = resolveBody(project, input.body, principal);
     try {
       store.tx(() => {
         const draft = store.team.saveDraft(project.id, { baseRevision: input.base_revision, body: bind(resolved), sourceTemplate: input.source_template, userId: actor.userId });
@@ -69,7 +84,7 @@ export function teamRoutes(register: ReturnType<typeof createRouter>, deps: AppD
   register('POST', '/projects/{projectId}/team/validate', async (_c, { params, body, principal }) => {
     const project = requireProject(store, params.projectId);
     const input = body as z.infer<typeof validateTeamRequestSchema>;
-    const subject = input.body ? resolveBody(project, input.body)
+    const subject = input.body ? resolveBody(project, input.body, principal)
       : (store.team.draft(project.id) ?? store.team.current(project.id))?.body ?? { roles: [], relationships: [], stages: [] };
     return { body: await validateAssignment(project, subject, deps.agents, context(principal)) };
   });
@@ -130,6 +145,7 @@ export function teamRoutes(register: ReturnType<typeof createRouter>, deps: AppD
   register('POST', '/projects/{projectId}/team/propose', async (_c, { params, body, principal, idempotencyKey }) => {
     const project = requireActive(requireProject(store, params.projectId));
     const input = body as z.infer<typeof proposeTeamRequestSchema>;
+    if (input.agent_ref) requireAssignable(principal, [input.agent_ref]);
     try {
       const proposal = await deps.proposer.propose(project, { agentRef: input.agent_ref, actor: actorOf(principal), actingSubject: principal?.subject, idempotencyKey });
       return { status: 201, body: proposal };
