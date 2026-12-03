@@ -7,11 +7,15 @@ import { createProject, createTestContext, json, ManualClock, type TestContext }
 let ctx: TestContext;
 afterEach(() => ctx?.close());
 
-function pdf(text: string): Buffer {
-  const stream = `BT /F1 18 Tf 20 100 Td (${text}) Tj ET`;
-  const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
-    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+/** A PDF with one page per text. */
+function pdf(...texts: string[]): Buffer {
+  const pages = texts.map((_, index) => `${4 + index * 2} 0 R`).join(' ');
+  const objects = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${pages}] /Count ${texts.length} >>`, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    ...texts.flatMap((text, index) => {
+      const stream = `BT /F1 18 Tf 20 100 Td (${text}) Tj ET`;
+      return [`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Contents ${5 + index * 2} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`,
+        `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`];
+    })];
   let out = '%PDF-1.4\n';
   const offsets: number[] = [];
   objects.forEach((object, index) => { offsets.push(out.length); out += `${index + 1} 0 obj\n${object}\nendobj\n`; });
@@ -139,6 +143,20 @@ describe('files', () => {
   it('extracts PDF text with page markers', async () => {
     const result = await extractText('application/pdf', pdf('Hello Fenmarch'));
     expect(result).toEqual({ kind: 'text', text: '[Page 1]\nHello Fenmarch' });
+    const bytes = pdf('Hello Fenmarch', 'Saltreach', 'The Drowned Steps');
+    const before = Buffer.from(bytes);
+    expect(await extractText('application/pdf', bytes)).toEqual({ kind: 'text', text: '[Page 1]\nHello Fenmarch\n\n[Page 2]\nSaltreach\n\n[Page 3]\nThe Drowned Steps' });
+    // The caller's bytes are untouched, and a file that is not a PDF fails as it always did.
+    expect(bytes.equals(before)).toBe(true);
+    await expect(extractText('application/pdf', Buffer.from('%PDF-1.4 not really'))).rejects.toThrow(/PDF/);
+  });
+
+  it('stops reading PDF text at a page limit, a deadline and a memory limit, and reports the file as not indexable', async () => {
+    const bytes = pdf('One', 'Two', 'Three');
+    expect(await extractText('application/pdf', bytes, { maxPages: 3 })).toMatchObject({ kind: 'text' });
+    expect(await extractText('application/pdf', bytes, { maxPages: 2 })).toEqual({ kind: 'unsupported', reason: expect.stringMatching(/^The PDF has 3 pages; text is indexed for PDFs of up to 2 pages\./) });
+    expect(await extractText('application/pdf', bytes, { timeoutMs: 1 })).toEqual({ kind: 'unsupported', reason: expect.stringMatching(/took longer than/) });
+    expect(await extractText('application/pdf', bytes, { maxHeapMb: 4 })).toEqual({ kind: 'unsupported', reason: expect.stringMatching(/more memory/) });
   });
 
   it('chunks along headings with stable positional keys and enforces HiveMem limits', () => {

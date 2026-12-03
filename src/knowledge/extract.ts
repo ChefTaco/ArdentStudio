@@ -1,12 +1,28 @@
 // Text for project knowledge. Markdown, text, CSV, JSON and SVG are read as UTF-8; PDF text
-// comes from pdf.js (legacy build, no font loading). DOCX waits for the canvas codec package.
+// comes from pdf.js (legacy build, no font loading) in a worker thread. DOCX waits for the canvas codec package.
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { Worker } from 'node:worker_threads';
 import { chunkHash, HIVEMEM_MAX_CHUNK_BYTES, HIVEMEM_MAX_CHUNKS, HIVEMEM_MAX_SYNC_BYTES, type KnowledgeChunk } from '../clients/hivemem.js';
+import type { PdfWorkerReply } from './pdf-worker.js';
 
 export type Extraction = { kind: 'text'; text: string } | { kind: 'unsupported'; reason: string };
 
 const UTF8_TYPES = new Set(['text/markdown', 'text/plain', 'text/csv', 'application/json', 'image/svg+xml']);
 
-export async function extractText(mime: string, bytes: Uint8Array): Promise<Extraction> {
+/** Limits of PDF text extraction. Ordinary documents are far below each. */
+export const PDF_MAX_PAGES = 5_000;
+export const PDF_TIMEOUT_MS = 120_000;
+export const PDF_MAX_HEAP_MB = 512;
+export interface PdfLimits { maxPages?: number; timeoutMs?: number; maxHeapMb?: number }
+
+// The built worker next to this file, or its source when the service runs from a source checkout (tests).
+const PDF_WORKER = (() => {
+  const built = new URL('./pdf-worker.js', import.meta.url);
+  return existsSync(fileURLToPath(built)) ? built : new URL('./pdf-worker.ts', import.meta.url);
+})();
+
+export async function extractText(mime: string, bytes: Uint8Array, limits: PdfLimits = {}): Promise<Extraction> {
   if (UTF8_TYPES.has(mime)) {
     try {
       return { kind: 'text', text: new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^﻿/, '') };
@@ -14,30 +30,50 @@ export async function extractText(mime: string, bytes: Uint8Array): Promise<Extr
       return { kind: 'unsupported', reason: 'The file is not valid UTF-8 text' };
     }
   }
-  if (mime === 'application/pdf') return { kind: 'text', text: await pdfText(bytes) };
+  if (mime === 'application/pdf') return pdfText(bytes, limits);
   if (mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
     return { kind: 'unsupported', reason: 'DOCX text extraction is not available yet; the file is stored and can be downloaded' };
   }
   return { kind: 'unsupported', reason: 'This file type is stored but has no text to index' };
 }
 
-async function pdfText(bytes: Uint8Array): Promise<string> {
-  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  // pdf.js may transfer the buffer it is given, so pass a copy.
-  const task = pdfjs.getDocument({ data: Uint8Array.from(bytes), disableFontFace: true, useSystemFonts: false, verbosity: 0 });
+/**
+ * PDF text, extracted in a worker thread so a hostile or huge file cannot hold the service: the thread has its own
+ * heap limit, a page limit and a deadline, and is stopped when it passes one. A PDF beyond a limit is stored and
+ * reported as not indexable (not retried); a PDF pdf.js cannot read fails as before.
+ */
+async function pdfText(bytes: Uint8Array, limits: PdfLimits): Promise<Extraction> {
+  const maxPages = limits.maxPages ?? PDF_MAX_PAGES;
+  const timeoutMs = limits.timeoutMs ?? PDF_TIMEOUT_MS;
+  // The worker gets its own copy: the caller's buffer stays usable.
+  const copy = Uint8Array.from(bytes);
+  const worker = new Worker(PDF_WORKER, {
+    workerData: { bytes: copy, maxPages }, transferList: [copy.buffer],
+    resourceLimits: { maxOldGenerationSizeMb: limits.maxHeapMb ?? PDF_MAX_HEAP_MB, maxYoungGenerationSizeMb: 64, stackSizeMb: 4 },
+  });
+  let timer: NodeJS.Timeout | undefined;
   try {
-    const document = await task.promise;
-    const pages: string[] = [];
-    for (let number = 1; number <= document.numPages; number++) {
-      const page = await document.getPage(number);
-      const content = await page.getTextContent();
-      const text = content.items.map(item => ('str' in item ? item.str + (item.hasEOL ? '\n' : ' ') : '')).join('').replace(/[ \t]+\n/g, '\n').trim();
-      if (text) pages.push(`[Page ${number}]\n${text}`);
-      page.cleanup();
+    const reply = await new Promise<PdfWorkerReply | { kind: 'timeout' } | { kind: 'memory' }>((resolve, reject) => {
+      timer = setTimeout(() => resolve({ kind: 'timeout' }), timeoutMs);
+      worker.once('message', (message: PdfWorkerReply) => resolve(message));
+      worker.once('error', (error: Error & { code?: string }) => {
+        if (error.code === 'ERR_WORKER_OUT_OF_MEMORY') resolve({ kind: 'memory' });
+        else reject(error);
+      });
+      worker.once('exit', code => reject(new Error(`PDF text extraction stopped unexpectedly (exit ${code})`)));
+    });
+    switch (reply.kind) {
+      case 'text': return { kind: 'text', text: reply.text };
+      case 'too_many_pages': return { kind: 'unsupported', reason: `The PDF has ${reply.pages} pages; text is indexed for PDFs of up to ${maxPages} pages. The file is stored and can be downloaded` };
+      case 'timeout': return { kind: 'unsupported', reason: `Reading the PDF's text took longer than ${Math.round(timeoutMs / 1000)} seconds, so it is not indexed. The file is stored and can be downloaded` };
+      case 'memory': return { kind: 'unsupported', reason: 'Reading the PDF\'s text needs more memory than text extraction may use, so it is not indexed. The file is stored and can be downloaded' };
+      default: throw new Error(reply.message);
     }
-    return pages.join('\n\n');
   } finally {
-    await task.destroy();
+    clearTimeout(timer);
+    worker.removeAllListeners();
+    worker.on('error', () => undefined);
+    await worker.terminate();
   }
 }
 

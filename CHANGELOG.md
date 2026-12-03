@@ -26,6 +26,11 @@ All notable changes to this project are documented here. The format follows
   `ARDENT_STUDIO_MAX_HANDOFF_CHAIN` change the limits. **Upgrade note:** no action needed; a team that
   relies on longer unattended chains raises `ARDENT_STUDIO_MAX_HANDOFF_CHAIN`.
 
+- PDF text for project knowledge is read in a worker thread with a memory limit (512 MiB), a deadline
+  (120 seconds) and a page limit (5,000 pages), so one file cannot stall or exhaust the service. A PDF
+  beyond a limit is stored, downloadable and reported as `unsupported` with the reason; it is not
+  retried. Text extracted from other PDFs is unchanged. No action needed.
+
 ## [0.12.0] - 2026-12-02
 
 - Pin the published Magnus 4.4.0 service contract for isolated previews. The suite can now invoke `migrate --backup-dir` on the stopped Studio store to verify a database and blob backup before applying schema changes.

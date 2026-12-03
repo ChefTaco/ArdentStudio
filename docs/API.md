@@ -232,7 +232,9 @@ the current or draft team names the file. Message attachments that named it stay
 `purpose=reference` files are synced into the project's HiveMem workspace as one knowledge source
 per file (`source_id` `ardentstudio:file:<file id>`, revision = the file's SHA-256), preview first,
 then apply. `knowledge.state` is `pending`, `indexing`, `indexed`, `failed` (retried with backoff,
-or `POST /files/:id/reindex`) or `unsupported` (images, and DOCX, whose text extraction is not available yet).
+or `POST /files/:id/reindex`) or `unsupported` (images, and DOCX, whose text extraction is not available yet). PDF text is read in a worker
+thread with its own memory limit (512 MiB), a deadline (120 seconds) and a page limit (5,000 pages); a PDF
+beyond one of them is `unsupported` with the reason and stays downloadable.
 Attachments and avatars are `not_indexed`.
 
 ### Links
