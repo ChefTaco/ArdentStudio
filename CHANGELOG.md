@@ -83,6 +83,13 @@ All notable changes to this project are documented here. The format follows
 - A portrait file is a raster image. Uploads with `purpose=avatar` take PNG, JPEG, WebP and GIF
   (415 `UNSUPPORTED_MEDIA_TYPE` for SVG and other types), and a new `avatar_file_id` must name one.
   **Upgrade note:** an SVG portrait saved earlier stays in place until it is replaced.
+- The key set Studio fetches from `OATHWEAVE_JWKS_URL` is read with a size limit
+  (`@hivemagnus/hive-common` 0.12.1, from 0.11.1). Studio used to read whatever the endpoint
+  answered, so an endpoint that answered without end could exhaust the service's memory. An answer
+  over 256 KiB, or one that is not a key set, now fails verification: requests answer
+  `401 UNAUTHENTICATED`, as they do when the endpoint is unreachable, until it answers a valid key
+  set again. A token whose `act` claim is malformed is refused the same way; Oathweave issues none.
+  **Upgrade note:** no setting and nothing to do; Oathweave's key set is far below the limit.
 
 ## [0.12.0] - 2026-12-02
 

@@ -17,7 +17,8 @@ A token is accepted only when it is RS256-signed by the JWKS, has exactly this i
 audience `ardentstudio`, lives at most fifteen minutes, is a `USER` actor with a session, and its
 session is still active at userinfo (checked online, cached for ten seconds). Token times are
 checked without clock skew. Open streams re-check every five seconds and close at token expiry.
-Failure is closed: an unreachable JWKS or userinfo also answers `401 UNAUTHENTICATED`.
+Failure is closed: an unreachable JWKS or userinfo also answers `401 UNAUTHENTICATED`, and so does
+a JWKS answer that is larger than 256 KiB or is not a key set (Studio stops reading at that size).
 The one exception is `GET /audit/export`, which also accepts an Oathweave service
 (client_credentials) token for the audience `ardentstudio`; see [Audit export](#audit-export).
 Verification uses the suite's shared verifier from `@hivemagnus/hive-common`, and the test suite
