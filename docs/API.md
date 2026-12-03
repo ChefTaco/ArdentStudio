@@ -215,7 +215,9 @@ Upload the raw bytes with their `Content-Type` (`text/markdown`, `text/plain`, `
 `ARDENT_STUDIO_MAX_BLOB_BYTES`. The bytes must be what the type says, checked as they arrive and before
 anything is stored: PNG, JPEG, GIF, WebP, PDF and DOCX by their leading bytes, JSON must parse (up to
 8 MiB; larger JSON must be UTF-8), SVG must contain an `<svg>` element, and plain text, Markdown and CSV
-must not contain NUL bytes (any encoding is accepted). A mismatch answers `422 CONTENT_MISMATCH`. Bytes are
+must not contain NUL bytes (any encoding is accepted). A mismatch answers `422 CONTENT_MISMATCH`. A file
+uploaded with `purpose=avatar` is a raster image (PNG, JPEG, WebP or GIF; anything else answers
+`415 UNSUPPORTED_MEDIA_TYPE`). Bytes are
 stored by SHA-256 and served only through a file that references them, always as
 `application/octet-stream` attachments (the recorded type is in `X-Blob-Mime`).
 
@@ -386,7 +388,8 @@ roles they hold. When Magnus is unavailable the list is empty and `magnus.state`
 
 Agent Studio (`:ref` is `<nodeId>~<profile>`):
 
-- **Presentation** is Studio-only: display name, portrait preset or an `avatar` file.
+- **Presentation** is Studio-only: display name, portrait preset or an `avatar` file. A new `avatar_file_id`
+  names a raster image; an SVG portrait saved by an earlier release stays until it is replaced.
 - **Drafts.** Each person has one draft per agent: `soul`, `identity`, `skills_enabled` (the complete
   enabled set) and `model`, with the `base` revisions it was made from. Omitted soul and identity
   revisions are read from the agent through Magnus when the draft is saved, and the configuration
@@ -597,7 +600,10 @@ receives as data):
   after a restart with `Range`, and the revision's `renditions` (the original first, then previews
   and model inputs: `{role, sha256, mime, size, purpose, width, height, has_alpha}`) are imported
   with it; older agents keep the whole download up to `ARDENT_STUDIO_MAX_BLOB_BYTES`
-  ([CONDUCTOR.md](CONDUCTOR.md#artifact-imports)). An import
+  ([CONDUCTOR.md](CONDUCTOR.md#artifact-imports)). The type is the agent's claim, so it is checked
+  like an upload: only the types Ardent registers are imported (Markdown, plain text, CSV, JSON, SVG,
+  PNG, JPEG, WebP, PDF, DOCX; `error_code` `UNSUPPORTED_TYPE` otherwise) and the bytes must be that
+  type (`CONTENT_MISMATCH`); a rendition that fails either check is left out. An import
   reports `received_bytes`, `transfer` (`range` or `whole`), `resumes` and `error_code`; progress
   arrives as `artifact.import.progress`, state changes as `artifact.import.updated`.
 - **Deliverables.** A registration that revises an earlier file (`supersedes_sha256`), comes from a

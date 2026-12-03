@@ -234,7 +234,7 @@ describe('review', () => {
       return { document: { paragraphs: [{ id, text: 'The bridge holds.' }] }, paragraphs: [{ id, text: 'The bridge holds.' }] };
     } };
     const { project, ardentTaskId } = await setup({ docx: converter });
-    register(ardentTaskId, 'adventure.docx', DOCX, encode('PK fixture docx bytes'));
+    register(ardentTaskId, 'adventure.docx', DOCX, encode('PK\u0003\u0004 fixture docx bytes'));
     const deliverable = await waitFor(() => ctx.store.review.deliverables(project.id)[0]);
     const revision = ctx.store.review.revisions(deliverable.id)[0]!;
     const before = await ctx.call('POST', `/revisions/${revision.id}/comments`, { body: { anchor: { kind: 'docx', paragraph_id: 'p1', start: 0, end: 3, quote: 'The' }, body_md: 'x' } });

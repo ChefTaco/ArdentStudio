@@ -35,6 +35,16 @@ All notable changes to this project are documented here. The format follows
   parts are URL-encoded when Studio builds a Magnus URL, so a reference can only address its own
   profile's routes. Such references never named a real agent. No action needed.
 
+- The media type an agent declares for a deliverable is checked like an upload's: only the types
+  Ardent registers are imported (Markdown, plain text, CSV, JSON, SVG, PNG, JPEG, WebP, PDF, DOCX) and
+  the bytes must be that type. Anything else is not added to review and the conversation says why
+  (`error_code` `UNSUPPORTED_TYPE` or `CONTENT_MISMATCH`); a preview rendition that fails the check is
+  left out. Ardent applies the same rules when an agent registers a file, so imports from released
+  agents are unchanged.
+- A portrait file is a raster image. Uploads with `purpose=avatar` take PNG, JPEG, WebP and GIF
+  (415 `UNSUPPORTED_MEDIA_TYPE` for SVG and other types), and a new `avatar_file_id` must name one.
+  **Upgrade note:** an SVG portrait saved earlier stays in place until it is replaced.
+
 ## [0.12.0] - 2026-12-02
 
 - Pin the published Magnus 4.4.0 service contract for isolated previews. The suite can now invoke `migrate --backup-dir` on the stopped Studio store to verify a database and blob backup before applying schema changes.

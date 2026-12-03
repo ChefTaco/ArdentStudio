@@ -15,6 +15,7 @@ import { createHash, type Hash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { open, stat, truncate } from 'node:fs/promises';
 import { z } from 'zod';
+import { contentInspector, ContentMismatchError, inspectedBytes, type UploadMime } from '../blobs/content.js';
 import { BlobIntegrityError, BlobTooLargeError, type BlobRecord, type BlobStore } from '../blobs/store.js';
 import { ARDENT_RUNTIME_LEVELS, ARDENT_UNSUPPORTED_CAPABILITY, MagnusError, type MagnusClient } from '../clients/magnus.js';
 import { isServiceTokenError } from '../clients/service-token.js';
@@ -47,6 +48,9 @@ export const MIME_FORMATS: Record<string, string> = {
   'text/markdown': 'md', 'text/plain': 'txt', 'application/pdf': 'pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
   'image/svg+xml': 'svg', 'image/png': 'png', 'image/jpeg': 'jpeg', 'image/webp': 'webp', 'text/csv': 'csv', 'application/json': 'json',
 };
+
+/** The media types an agent may register (Ardent's own list). Anything else is not imported. */
+const isArtifactMime = (mime: string): mime is keyof typeof MIME_FORMATS & UploadMime => Object.hasOwn(MIME_FORMATS, mime);
 
 function kindOf(mime: string): string {
   if (mime.startsWith('image/')) return 'image';
@@ -148,6 +152,8 @@ export class ArtifactImporter {
     if (!task) { this.settle(row, 'failed', 'The task that registered this file no longer exists', 'TASK_GONE'); return; }
     if (this.store.review.revisionByArtifact(row.artifact_id)) { this.store.tx(() => this.store.review.settleImport(row.id, { state: 'imported' })); return; }
     try {
+      // The type is the agent's claim: only the types Ardent registers are taken, and the bytes must be that type.
+      if (!isArtifactMime(row.mime)) throw new TransferError(`its declared type ${JSON.stringify(row.mime.slice(0, 80))} is not one Studio imports`, 'UNSUPPORTED_TYPE', true);
       if (row.size > this.options.blobs.maxBytes) throw new BlobTooLargeError(this.options.blobs.maxBytes);
       const runtime = await this.options.conductor.runtimeOf(row.agent_ref);
       let blob: BlobRecord | undefined;
@@ -169,6 +175,7 @@ export class ArtifactImporter {
         blob = await this.options.blobs.put(body as ReadableStream<Uint8Array>, row.mime, row.sha256);
         this.store.review.importProgress(row.id, { receivedBytes: blob.size, transfer: 'whole' });
       }
+      if (!await this.contentMatches(blob.sha256, row.mime)) throw new TransferError(`its content is not valid ${row.mime}`, 'CONTENT_MISMATCH', true);
       this.record(row, task, blob.size, renditions);
       await this.options.blobs.removePartial(row.id);
     } catch (error) {
@@ -263,6 +270,24 @@ export class ArtifactImporter {
     return blobs.adoptPartial(row.id, row.mime, row.sha256, row.size);
   }
 
+  /** Whether stored bytes are what a declared type says, by the rules uploads are checked with. */
+  private async contentMatches(sha256: string, mime: UploadMime): Promise<boolean> {
+    const length = inspectedBytes(mime);
+    const opened = this.options.blobs.open(sha256, length === undefined ? undefined : { start: 0, end: length - 1 });
+    if (!opened) return false;
+    const inspector = contentInspector(mime);
+    try {
+      for await (const chunk of opened.stream) inspector.write(chunk as Uint8Array);
+      inspector.end();
+      return true;
+    } catch (error) {
+      if (error instanceof ContentMismatchError) return false;
+      throw error;
+    } finally {
+      opened.stream.destroy();
+    }
+  }
+
   /**
    * The artifact's renditions (original first), each stored as a verified blob. Best effort: a rendition
    * that cannot be read or verified is left out, never the original.
@@ -282,11 +307,13 @@ export class ArtifactImporter {
       if (item.sha256 === row.sha256) { out.push({ ...entry, mime: row.mime, size: original.size }); continue; }
       if (out.some(existing => existing.sha256 === item.sha256) || item.size > this.options.blobs.maxBytes) continue;
       try {
+        if (!isArtifactMime(item.mime)) throw new Error('its declared type is not one Studio imports');
         // Bytes already stored are marked reused, so the sweep keeps them until the rendition rows are written.
         if (!this.options.blobs.reuse(item.sha256)) {
           const content = await this.options.magnus.artifactContent(row.agent_ref, item.sha256, { signal: this.transfer.signal });
           await this.options.blobs.put(content.body, item.mime, item.sha256);
         }
+        if (!await this.contentMatches(item.sha256, item.mime)) throw new Error(`its content is not valid ${item.mime}`);
         out.push(entry);
       } catch (error) {
         if (this.stopped) throw error;

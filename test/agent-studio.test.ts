@@ -31,6 +31,21 @@ describe('agent presentation and drafts', () => {
     const project = await createProject(ctx);
     const reference = await json(await ctx.call('POST', `/projects/${project.id}/files?name=a.md`, { raw: '# A', headers: { 'content-type': 'text/markdown' } }));
     expect((await ctx.call('PUT', `/agents/${REF}/presentation`, { body: { display_name: null, portrait: null, avatar_file_id: reference.id } })).status).toBe(422);
+    // A portrait is a raster image: an SVG is not taken as one, and one saved earlier stays until it is replaced.
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+    const asPortrait = (body: BodyInit, type: string, name: string) => ctx.call('POST', `/projects/${project.id}/files?name=${name}&purpose=avatar`, { raw: body, headers: { 'content-type': type } });
+    const refused = await asPortrait(svg, 'image/svg+xml', 'face.svg');
+    expect(refused.status).toBe(415);
+    expect((await json(refused)).error).toMatchObject({ code: 'UNSUPPORTED_MEDIA_TYPE', details: { allowed: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] } });
+    const png = await json(await asPortrait(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]), 'image/png', 'face.png'));
+    expect((await ctx.call('PUT', `/agents/${REF}/presentation`, { body: { display_name: 'Story Lead', portrait: null, avatar_file_id: png.id } })).status).toBe(200);
+    const stored = await ctx.blobs.putBytes(Buffer.from(svg), 'image/svg+xml');
+    const earlier = ctx.store.tx(() => ctx.store.files.create({ projectId: project.id, name: 'old-face.svg', mime: 'image/svg+xml', size: stored.size, sha256: stored.sha256, purpose: 'avatar', createdBy: 'operator' }));
+    const replaced = await ctx.call('PUT', `/agents/${REF}/presentation`, { body: { display_name: 'Story Lead', portrait: null, avatar_file_id: earlier.id } });
+    expect(replaced.status).toBe(422);
+    expect((await json(replaced)).error.code).toBe('UNKNOWN_FILE');
+    ctx.store.tx(() => ctx.store.agents.savePresentation({ agentRef: REF, portrait: null, avatarFileId: earlier.id, displayName: 'Story Lead', updatedBy: 'operator' }));
+    expect((await ctx.call('PUT', `/agents/${REF}/presentation`, { body: { display_name: 'Lead', portrait: null, avatar_file_id: earlier.id } })).status).toBe(200);
     expect((await ctx.call('GET', '/agents/not-a-ref/presentation')).status).toBe(404);
     for (const dots of ['..~..', '.~lead', 'node1~..']) expect((await ctx.call('GET', `/agents/${dots}/development`)).status, dots).toBe(404);
     expect(ctx.magnus.calls.filter(call => call.path.endsWith('/development'))).toEqual([]);
