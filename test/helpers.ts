@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { exportJWK, generateKeyPair, SignJWT, createLocalJWKSet, type JWTVerifyGetKey } from 'jose';
+import { exportJWK, generateKeyPair, SignJWT, createLocalJWKSet, type JWK, type JWTVerifyGetKey } from 'jose';
 import { AgentDirectory } from '../src/agents/directory.js';
 import { OperationRelay } from '../src/agents/operations.js';
 import type { IdentityLink } from '../src/auth/links.js';
@@ -35,12 +35,14 @@ export const ALL = [...ARDENT_STUDIO_PERMISSIONS];
 export interface Keys {
   privateKey: CryptoKey;
   jwks: JWTVerifyGetKey;
+  /** The public key as the identity provider publishes it in its key set. */
+  publicJwk: JWK;
 }
 
 export async function makeKeys(): Promise<Keys> {
   const { privateKey, publicKey } = await generateKeyPair('RS256', { extractable: true });
   const jwk = { ...await exportJWK(publicKey), kid: 'fixture-key', alg: 'RS256' };
-  return { privateKey, jwks: createLocalJWKSet({ keys: [jwk] }) };
+  return { privateKey, jwks: createLocalJWKSet({ keys: [jwk] }), publicJwk: jwk };
 }
 
 export async function signToken(keys: Keys, claims: { sub?: string; permissions?: string[]; roles?: string[]; aud?: string; actorType?: string; lifetime?: number; iss?: string; sessionId?: string | null } = {}): Promise<string> {

@@ -43,7 +43,10 @@ describe('acting for the signed-in person', () => {
     const [operator, member] = await Promise.all([ctx.token(), ctx.token({ sub: 'subject-member' })]);
     const save = (token: string, text: string) => ctx.call('PUT', `/agents/${REF}/draft`, { token, body: { draft: { soul: text } } })
       .then(() => ctx.call('POST', `/agents/${REF}/apply`, { token, body: { parts: ['soul'] } }));
-    await Promise.all([save(operator, 'From the operator.'), save(member, 'From the member.'), save(operator, 'Operator again.')]);
+    // Two people at once. A person's draft of an agent is one record, so the operator's second save follows the
+    // first: started together, whichever apply came second could find the draft already applied and send nothing.
+    await Promise.all([save(operator, 'From the operator.'), save(member, 'From the member.')]);
+    await save(operator, 'Operator again.');
     const saves = ctx.magnus.calls.filter(call => action(call) === 'identity-save');
     expect(saves).toHaveLength(3);
     for (const call of saves) {

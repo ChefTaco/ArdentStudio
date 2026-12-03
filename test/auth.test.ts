@@ -1,4 +1,5 @@
 import { createRequestContext, runWithRequestContext } from '@hivemagnus/hive-common/context';
+import { OATHWEAVE_JWKS_MAX_BYTES } from '@hivemagnus/hive-common/oathweave';
 import { runOathweaveConformance } from '@hivemagnus/hive-common/oathweave/conformance';
 import { SignJWT } from 'jose';
 import { describe, expect, it } from 'vitest';
@@ -125,6 +126,68 @@ describe('verifier rules kept from the Studio verifier', async () => {
     const token = await signToken(keys);
     const c = { req: { header: (name: string) => (name === 'authorization' ? `Bearer ${token}` : undefined) } } as unknown as Parameters<typeof authenticateRequest>[0];
     await expect(authenticateRequest(c, createAuthenticator(offline, LINKS), [])).rejects.toMatchObject({ status: 401, code: 'UNAUTHENTICATED' });
+  });
+});
+
+describe('the key set fetched from the identity provider', async () => {
+  const keys = await makeKeys();
+  const keySet = { keys: [keys.publicJwk] };
+
+  /** Studio's verifier as it runs in production: no local keys, the key set comes from the JWKS URL. */
+  function studio(jwks: () => Response) {
+    const userinfo = userinfoFetch();
+    let jwksRequests = 0;
+    const verify = createOathweaveVerifier({ issuer: ISSUER, jwksUrl: JWKS_URL, userinfoUrl: USERINFO_URL }, {
+      fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+        if (String(input) !== JWKS_URL) return userinfo(input, init);
+        jwksRequests += 1;
+        return jwks();
+      }) as typeof fetch,
+    });
+    const request = (token: string) => {
+      const c = { req: { header: (name: string) => (name === 'authorization' ? `Bearer ${token}` : undefined) } } as unknown as Parameters<typeof authenticateRequest>[0];
+      return authenticateRequest(c, createAuthenticator(verify, LINKS), []);
+    };
+    return { verify, request, jwksRequests: () => jwksRequests };
+  }
+
+  it('verifies a token against a fetched key set', async () => {
+    const provider = studio(() => Response.json(keySet));
+    await expect(provider.verify(await signToken(keys))).resolves.toMatchObject({ kind: 'user', subject: 'subject-operator' });
+    await expect(provider.request(await signToken(keys))).resolves.toMatchObject({ userId: 'operator', subject: 'subject-operator' });
+    expect(provider.jwksRequests()).toBe(1);
+  });
+
+  it('refuses a key set over 256 KiB, even one that holds the right key, with 401 UNAUTHENTICATED', async () => {
+    const oversized = JSON.stringify({ ...keySet, padding: 'x'.repeat(OATHWEAVE_JWKS_MAX_BYTES) });
+    const provider = studio(() => new Response(oversized, { headers: { 'content-type': 'application/json' } }));
+    await expect(provider.verify(await signToken(keys))).rejects.toMatchObject({ reason: 'jwks_unavailable' });
+    await expect(provider.request(await signToken(keys))).rejects.toMatchObject({ status: 401, code: 'UNAUTHENTICATED' });
+  });
+
+  it('stops reading an answer that never ends', async () => {
+    let sent = 0;
+    const chunk = new TextEncoder().encode(' '.repeat(16_384));
+    const endless = () => new Response(new ReadableStream<Uint8Array>({
+      pull(controller) { sent += chunk.byteLength; controller.enqueue(chunk); },
+    }), { headers: { 'content-type': 'application/json' } });
+    const provider = studio(endless);
+    await expect(provider.verify(await signToken(keys))).rejects.toMatchObject({ reason: 'jwks_unavailable' });
+    expect(sent).toBeLessThanOrEqual(2 * OATHWEAVE_JWKS_MAX_BYTES);
+  });
+
+  it('refuses an answer that is not a key set with 401 UNAUTHENTICATED', async () => {
+    const answers = ['not json', '[]', '{}', '{"keys":"fixture-key"}', '{"keys":[1]}', '{"keys":[]}'];
+    for (const answer of answers) {
+      const provider = studio(() => new Response(answer, { headers: { 'content-type': 'application/json' } }));
+      await expect(provider.verify(await signToken(keys)), answer).rejects.toMatchObject({ reason: expect.stringMatching(/^(jwks_unavailable|unknown_key)$/) });
+      await expect(provider.request(await signToken(keys)), answer).rejects.toMatchObject({ status: 401, code: 'UNAUTHENTICATED' });
+    }
+    // Nothing but a key set is a key set: only the empty one reaches the key lookup, and finds no key.
+    const empty = studio(() => Response.json({ keys: [] }));
+    await expect(empty.verify(await signToken(keys))).rejects.toMatchObject({ reason: 'unknown_key' });
+    const text = studio(() => new Response('not json'));
+    await expect(text.verify(await signToken(keys))).rejects.toMatchObject({ reason: 'jwks_unavailable' });
   });
 });
 
