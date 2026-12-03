@@ -430,7 +430,8 @@ describe('acting for a person in Magnus (token exchange)', () => {
       expect(failure, error).toBeInstanceOf(DelegationError);
       expect(failure, error).not.toBeInstanceOf(MagnusError);
       expect(failure).toMatchObject({ code: 'TOKEN_EXCHANGE_NOT_CONFIGURED', status: 409 });
-      expect((failure as Error).message).toMatch(/upgrade Oathweave/);
+      expect((failure as Error).message).toMatch(/restart Oathweave/);
+      expect((failure as Error).message).toMatch(/registered by hand also needs the token-exchange grant/);
       expect((failure as Error).message).toMatch(/IAM_TOKEN_EXCHANGE_POLICIES/);
       expect((failure as Error).message).toContain('ardentstudio-magnus');
       // Magnus was never called: not with the service token, and not with a header.

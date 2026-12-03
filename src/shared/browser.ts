@@ -1472,8 +1472,8 @@ export const previewErrorEventSchema = z.object({ code: z.string(), message: z.s
  * Why Studio could not act for the signed-in person in Magnus. Studio exchanges the person's own token at Oathweave
  * for one addressed to Magnus; these are that exchange's failures, answered before Magnus is called, by every route
  * that changes an agent, runs a preview, records a development note or starts a study for the person.
- * TOKEN_EXCHANGE_NOT_CONFIGURED (409): Oathweave has no token-exchange policy or grant for Studio's Magnus client;
- * an administrator must configure it. MAGNUS_ACCESS_REQUIRED (403): the person holds no Magnus permission.
+ * TOKEN_EXCHANGE_NOT_CONFIGURED (409): Oathweave has no token-exchange policy for Studio's Magnus client (or runs a
+ * release that cannot exchange for it); an administrator must configure it. MAGNUS_ACCESS_REQUIRED (403): the person holds no Magnus permission.
  * TOKEN_EXCHANGE_REFUSED (409): Oathweave refused the person's sign-in; sign in again. TOKEN_EXCHANGE_UNAVAILABLE
  * (503): Oathweave could not be reached; retry. The message says what to do and is safe to show.
  */

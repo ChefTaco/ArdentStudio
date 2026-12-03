@@ -44,8 +44,11 @@ HiveMem back in line.
 - A signed suite upgrade across schema 17 stops Studio and invokes `ardent-studio migrate --backup-dir /data/migration-backups` on its rehearsal and live stores. Each pending migration run first saves the SQLite database and verifies its referenced blobs. Repeating the command on current data leaves it untouched. Roll back with the matching full pre-upgrade backup.
 - Back up before upgrading.
 - Acting for people in Magnus needs Oathweave token exchange. Upgrade in this order: Magnus (to the
-  release that accepts exchanged tokens on its Ardent bridge only), then the Oathweave policy and grant
-  for the Magnus client, then ArdentStudio ([what to configure](OATHWEAVE.md#oathweave-configuration)).
+  release that accepts exchanged tokens on its Ardent bridge only), then Oathweave with the
+  token-exchange policy entry of the Magnus client (a client provisioned through
+  `IAM_MACHINE_CLIENT_SECRETS` needs the Oathweave release after 2.9.3 and nothing else; one registered
+  by hand also needs the grant on its record), then ArdentStudio
+  ([what to configure](OATHWEAVE.md#oathweave-configuration)).
   Without the policy, agent changes, previews, development notes, studies and New Agent answer
   `409 TOKEN_EXCHANGE_NOT_CONFIGURED`; everything Studio does as itself keeps working. No new
   ArdentStudio setting and no database migration.

@@ -77,7 +77,9 @@ describe('acting for the signed-in person', () => {
     const { error } = await json(created);
     expect(error.code).toBe('TOKEN_EXCHANGE_NOT_CONFIGURED');
     expect(error.message).toMatch(/Oathweave does not let the client ardentstudio-magnus exchange a sign-in for the audience magnus/);
-    expect(error.message).toMatch(/upgrade Oathweave.*token-exchange grant.*IAM_TOKEN_EXCHANGE_POLICIES/);
+    expect(error.message).toMatch(/add that client's IAM_TOKEN_EXCHANGE_POLICIES entry and restart Oathweave.*IAM_MACHINE_CLIENT_SECRETS.*registered by hand also needs the token-exchange grant/);
+    // It names no Oathweave version: which release can do it is the documentation's to say.
+    expect(error.message).not.toMatch(/\d+\.\d+\.\d+/);
     expect(JSON.stringify(error)).not.toContain(EMBERPATH_KEY);
 
     const applied = await json(await ctx.call('POST', `/agents/${REF}/apply`, { body: { parts: ['soul', 'model'] } }));

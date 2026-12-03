@@ -79,7 +79,8 @@ HiveMem answers 401, Studio drops the cached token and retries once with a new o
 ArdentStudio never tells Magnus who a person is. When a signed-in person changes an agent, runs a
 preview, records a development note, starts or cancels a study or creates an agent, Studio trades
 the token that person's request arrived with for one addressed to Magnus, at Oathweave's token
-endpoint (OAuth 2.0 Token Exchange, RFC 8693, Oathweave 2.5.0 or later):
+endpoint (OAuth 2.0 Token Exchange, RFC 8693; [which Oathweave release it needs](#oathweave-configuration)
+depends on how the client was registered):
 
 | Form field | Value |
 |---|---|
@@ -111,8 +112,7 @@ exchanged tokens no longer reads it.
 
 ### Oathweave configuration
 
-The Magnus machine client needs the token-exchange grant
-(`urn:ietf:params:oauth:grant-type:token-exchange` in its grant types) and an entry in Oathweave's
+The Magnus machine client needs an entry under its ID in Oathweave's
 `IAM_TOKEN_EXCHANGE_POLICIES`:
 
 ```json
@@ -124,9 +124,21 @@ The Magnus machine client needs the token-exchange grant
 
 `subjectAudiences` is the audience of the tokens people present to Studio; `audiences.magnus.permissions`
 is the most a delegated token may carry (never add `magnus:terminal`); `lifetimeSeconds` may be 30 to
-900. Restart Oathweave after changing it. **Upgrade Magnus first**, to the release that accepts
-exchanged tokens on its Ardent bridge only: an earlier Magnus would take an exchanged token for the
-person's own sign-in on every route.
+900. Restart Oathweave after changing it.
+
+How the client gets Oathweave's token-exchange grant
+(`urn:ietf:params:oauth:grant-type:token-exchange`) depends on how it was registered:
+
+- **Provisioned through `IAM_MACHINE_CLIENT_SECRETS`** (as the Hive suite does): the policy entry
+  is all there is to do. From the Oathweave release after 2.9.3, each start gives such a client the
+  grant while the entry exists and takes it away when the entry is gone. Oathweave 2.9.3 and earlier
+  cannot exchange for such a client at all (do not add the grant to its record by hand: those
+  releases then refuse to start), so upgrade Oathweave first.
+- **Registered by hand** (the Oathweave console or its client API): also put the grant in the
+  client's grant types. Any Oathweave from 2.5.0 exchanges for it.
+
+**Upgrade Magnus first**, to the release that accepts exchanged tokens on its Ardent bridge only: an
+earlier Magnus would take an exchanged token for the person's own sign-in on every route.
 
 ### When the exchange fails
 
@@ -135,7 +147,7 @@ person. It never falls back to its service token.
 
 | Code | Status | Meaning | What to do |
 |---|---|---|---|
-| `TOKEN_EXCHANGE_NOT_CONFIGURED` | 409 | Oathweave has no policy or grant for the client and the audience `magnus` (`unauthorized_client`, `invalid_target`), or predates token exchange | An administrator adds the policy and the grant above, and upgrades Oathweave if needed |
+| `TOKEN_EXCHANGE_NOT_CONFIGURED` | 409 | Oathweave has no policy for the client and the audience `magnus`, the client lacks the grant (`unauthorized_client`, `invalid_target`), or Oathweave predates token exchange | An administrator adds the policy entry and restarts Oathweave, on a release that can exchange for the client ([above](#oathweave-configuration)); a client registered by hand also gets the grant |
 | `MAGNUS_ACCESS_REQUIRED` | 403 | The person holds no Magnus permission (`invalid_scope`) | Grant the person Magnus access in Oathweave |
 | `TOKEN_EXCHANGE_REFUSED` | 409 | Oathweave refused the person's token (`invalid_request`): the session ended, or the policy's `subjectAudiences` does not name `ardentstudio` | Sign in again; otherwise check `subjectAudiences` |
 | `TOKEN_EXCHANGE_UNAVAILABLE` | 503 | Oathweave was unreachable, or refused Studio's own client | Retry; check the client and its secret |

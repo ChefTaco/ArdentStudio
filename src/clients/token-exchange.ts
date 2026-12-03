@@ -27,7 +27,7 @@ export const DELEGATION_MAX_LIFETIME_MS = 15 * 60_000;
 const MAX_RESPONSE_BYTES = 64 * 1024;
 
 export type DelegationFailure =
-  /** Oathweave has no token-exchange policy (or grant) for Studio's Magnus client and the audience magnus. */
+  /** Oathweave has no token-exchange policy for Studio's Magnus client and the audience magnus (or, for a client registered by hand, no grant). */
   | 'TOKEN_EXCHANGE_NOT_CONFIGURED'
   /** The person holds no Magnus permission, so nothing can be delegated. */
   | 'MAGNUS_ACCESS_REQUIRED'
@@ -151,8 +151,9 @@ export class PersonTokenExchange {
     if (error === 'unauthorized_client' || error === 'invalid_target' || error === 'unsupported_grant_type') {
       return new DelegationError('TOKEN_EXCHANGE_NOT_CONFIGURED',
         `Studio cannot act for you in Magnus yet: Oathweave does not let the client ${this.options.clientId} exchange a sign-in for the audience ${this.audience}. `
-        + 'An administrator must upgrade Oathweave if it predates 2.5.0, give that client the token-exchange grant and add its IAM_TOKEN_EXCHANGE_POLICIES entry '
-        + '(see the Oathweave guide in the ArdentStudio docs). Nothing was changed.');
+        + 'An administrator must add that client\'s IAM_TOKEN_EXCHANGE_POLICIES entry and restart Oathweave, on an Oathweave release that lets a client '
+        + 'provisioned through IAM_MACHINE_CLIENT_SECRETS exchange tokens once it has that entry; a client registered by hand also needs the token-exchange '
+        + 'grant on its record (see the Oathweave guide in the ArdentStudio docs). Nothing was changed.');
     }
     if (error === 'invalid_scope') {
       return new DelegationError('MAGNUS_ACCESS_REQUIRED',
