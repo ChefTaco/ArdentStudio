@@ -21,6 +21,7 @@ import { sessionKey, type SessionContext } from '../db/repos/sessions.js';
 import { TERMINAL_TASK_STATES, type FrozenSubmission, type StudioTask, type TaskMode, type TaskState } from '../db/repos/tasks.js';
 import type { TeamRevision } from '../db/repos/team.js';
 import type { Store } from '../db/store.js';
+import { DEFAULT_MAX_HANDOFF_CHAIN, DEFAULT_MAX_HANDOFFS_PER_TASK } from '../config.js';
 import type { Logger } from '../logger.js';
 import { deriveActivity, excerpt, type ProbeResult } from './activity.js';
 import { submissionExecution, taskExecution } from './execution.js';
@@ -50,6 +51,10 @@ export interface ConductorOptions {
   maxSubmitAttempts?: number;
   /** This Studio in qualified execution references (ARDENT_STUDIO_INSTANCE_ID). Default `local`. */
   studioInstanceId?: string;
+  /** Hand-offs one agent turn may start itself (ARDENT_STUDIO_MAX_HANDOFFS_PER_TASK). Default 20. */
+  maxHandoffsPerTask?: number;
+  /** Agent hand-offs that may follow from one task a person started, across every turn they cause (ARDENT_STUDIO_MAX_HANDOFF_CHAIN). Default 50. */
+  maxHandoffChain?: number;
   /** Random source for retry jitter (tests). */
   random?: () => number;
   capabilityCacheMs?: number;
@@ -650,6 +655,9 @@ export class Conductor {
         + 'A person can assign the work from the Tasks drawer or change the team.');
     }
     if (!target.agent_ref) return refuse(`${target.name} has no bound agent in team r${revision.revision}, so Studio did not start it.`);
+    // Agents may keep handing work on only so far without a person: two agents cannot pass a task back and forth forever.
+    const held = this.handoffLimit(task);
+    if (held) return refuse(`${held} A person can assign the work from the Tasks drawer.`);
     const instructions = [request.data.objective, request.data.deliverables?.length ? `Deliverables: ${request.data.deliverables.join('; ')}` : '',
       request.data.note ? `Note from ${from}: ${request.data.note}` : ''].filter(Boolean).join('\n\n');
     const created = this.stamp(this.store.tasks.create({
@@ -665,6 +673,37 @@ export class Conductor {
     this.store.emit(task.project_id, 'message.created', this.messageEvent(message));
     this.refreshActivity(task.project_id, created.binding_id);
     return true;
+  }
+
+  /** Why Studio holds another hand-off from this task for a person, or undefined while it is within both limits. */
+  private handoffLimit(task: StudioTask): string | undefined {
+    const perTask = this.options.maxHandoffsPerTask ?? DEFAULT_MAX_HANDOFFS_PER_TASK;
+    const perChain = this.options.maxHandoffChain ?? DEFAULT_MAX_HANDOFF_CHAIN;
+    const tasks = new Map(this.store.tasks.list(task.project_id).map(item => [item.id, item]));
+    const handedOff = (item: StudioTask) => typeof item.source.handoff_from === 'string' && typeof item.source.from_task === 'string';
+    // The task a person started: follow hand-offs back until a task that is not one.
+    const rootOf = (item: StudioTask): string => {
+      const seen = new Set<string>();
+      let current = item;
+      while (handedOff(current) && !seen.has(current.id)) {
+        seen.add(current.id);
+        const parent = tasks.get(current.source.from_task as string);
+        if (!parent) break;
+        current = parent;
+      }
+      return current.id;
+    };
+    const root = rootOf(task);
+    let fromTask = 0;
+    let inChain = 0;
+    for (const item of tasks.values()) {
+      if (!handedOff(item)) continue;
+      if (item.source.from_task === task.id) fromTask++;
+      if (rootOf(item) === root) inChain++;
+    }
+    if (fromTask >= perTask) return `Studio starts at most ${perTask} hand-offs from one turn, so it is holding this one for a person.`;
+    if (inChain >= perChain) return `Agents have handed this work on ${inChain} times since a person last started it (the limit is ${perChain}), so Studio is holding this one for a person.`;
+    return undefined;
   }
 
   private clarification(task: StudioTask, event: ArdentTaskEvent): void {

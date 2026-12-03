@@ -157,7 +157,7 @@ Agents request; Studio rules and people decide.
 
 | Journal event | What the conductor does |
 |---|---|
-| `team_handoff` | Starts an `assignment` task for the named role only if the task's team revision has a `delegates_to` or `hands_off_to` edge from the requesting role to it, and that role is bound. Otherwise posts a `system` message that explains why nothing was started. |
+| `team_handoff` | Starts an `assignment` task for the named role only if the task's team revision has a `delegates_to` or `hands_off_to` edge from the requesting role to it, and that role is bound. Otherwise posts a `system` message that explains why nothing was started. The same message holds a hand-off for a person once one turn has started `ARDENT_STUDIO_MAX_HANDOFFS_PER_TASK` of them (20 by default) or `ARDENT_STUDIO_MAX_HANDOFF_CHAIN` agent hand-offs (50 by default) have followed from the task a person started, so agents cannot pass work between themselves without end. A person assigns the held work from the Tasks drawer; a task a person starts begins a new count. |
 | `team_ask_user` | Posts a `clarification` message. The turn ends as `input_required`; `POST /messages/:id/answer` continues the same session. |
 | `team_propose_decision` | Posts a `decision_proposal` card. Only a person pins it (`POST /projects/:id/decisions`). |
 | `pause_requested`, `paused`, `resumed` | Task state `pausing`, `paused`, `running`. |

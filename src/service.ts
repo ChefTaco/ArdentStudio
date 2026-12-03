@@ -73,7 +73,8 @@ export function createService(config: Config, options: { logger?: Logger; clock?
     config.oathweave.identities,
   );
   const live = new LiveText(bus);
-  const conductor = new Conductor({ store, blobs, magnus, agents, live, logger, studioInstanceId: config.studioInstanceId });
+  const conductor = new Conductor({ store, blobs, magnus, agents, live, logger, studioInstanceId: config.studioInstanceId,
+    maxHandoffsPerTask: config.maxHandoffsPerTask, maxHandoffChain: config.maxHandoffChain });
   const importer = attachReview({ store, blobs, magnus, conductor, logger });
   const operations = new OperationRelay(store, magnus, logger, { onFinished: () => agents.invalidate() });
   const proposer = new TeamProposer(store, agents, conductor);

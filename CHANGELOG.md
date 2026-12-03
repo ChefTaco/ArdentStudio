@@ -19,6 +19,13 @@ All notable changes to this project are documented here. The format follows
   lose that access; add them to the project, or give the agent a role in a project they can see.
   Roles saved before the upgrade are kept.
 
+- Agent hand-offs are limited without a person. Studio starts at most 20 hand-offs from one agent turn
+  and at most 50 agent hand-offs that follow from one task a person started; the next one is held with
+  a note in the conversation, and a person assigns the work from the Tasks drawer. A task a person
+  starts counts from zero again. `ARDENT_STUDIO_MAX_HANDOFFS_PER_TASK` and
+  `ARDENT_STUDIO_MAX_HANDOFF_CHAIN` change the limits. **Upgrade note:** no action needed; a team that
+  relies on longer unattended chains raises `ARDENT_STUDIO_MAX_HANDOFF_CHAIN`.
+
 ## [0.12.0] - 2026-12-02
 
 - Pin the published Magnus 4.4.0 service contract for isolated previews. The suite can now invoke `migrate --backup-dir` on the stopped Studio store to verify a database and blob backup before applying schema changes.
