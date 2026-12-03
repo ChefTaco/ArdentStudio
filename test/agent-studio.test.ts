@@ -32,6 +32,8 @@ describe('agent presentation and drafts', () => {
     const reference = await json(await ctx.call('POST', `/projects/${project.id}/files?name=a.md`, { raw: '# A', headers: { 'content-type': 'text/markdown' } }));
     expect((await ctx.call('PUT', `/agents/${REF}/presentation`, { body: { display_name: null, portrait: null, avatar_file_id: reference.id } })).status).toBe(422);
     expect((await ctx.call('GET', '/agents/not-a-ref/presentation')).status).toBe(404);
+    for (const dots of ['..~..', '.~lead', 'node1~..']) expect((await ctx.call('GET', `/agents/${dots}/development`)).status, dots).toBe(404);
+    expect(ctx.magnus.calls.filter(call => call.path.endsWith('/development'))).toEqual([]);
 
     expect(await json(await ctx.call('GET', `/agents/${REF}/draft`))).toEqual({ draft: null });
     const draft = await json(await ctx.call('PUT', `/agents/${REF}/draft`, { body: { draft: { soul: 'Calm and exact.', model: 'fixture-alias' } } }));

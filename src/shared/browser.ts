@@ -49,7 +49,8 @@ export const linkIdSchema = prefixedId('lnk');
 export const teamProposalIdSchema = prefixedId('prp');
 export const workflowRunIdSchema = prefixedId('wfr');
 /** A Magnus-managed Ardent profile: `<nodeId>~<profile>`, the same reference Magnus uses. */
-export const agentRefSchema = z.string().regex(/^[A-Za-z0-9._-]{1,128}~[A-Za-z0-9._-]{1,128}$/);
+/** `<nodeId>~<profile>`. Neither part is only dots: each becomes one path segment of a Magnus URL. */
+export const agentRefSchema = z.string().regex(/^(?!\.+~)[A-Za-z0-9._-]{1,128}~(?!\.+$)[A-Za-z0-9._-]{1,128}$/);
 export const roleKeySchema = z.string().regex(/^[a-z][a-z0-9_-]{0,47}$/);
 export const slugSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
 const text = (max: number) => z.string().max(max);

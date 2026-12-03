@@ -31,6 +31,10 @@ All notable changes to this project are documented here. The format follows
   beyond a limit is stored, downloadable and reported as `unsupported` with the reason; it is not
   retried. Text extracted from other PDFs is unchanged. No action needed.
 
+- An agent reference whose node or profile part is only dots (`.`, `..`) is refused, and reference
+  parts are URL-encoded when Studio builds a Magnus URL, so a reference can only address its own
+  profile's routes. Such references never named a real agent. No action needed.
+
 ## [0.12.0] - 2026-12-02
 
 - Pin the published Magnus 4.4.0 service contract for isolated previews. The suite can now invoke `migrate --backup-dir` on the stopped Studio store to verify a database and blob backup before applying schema changes.
