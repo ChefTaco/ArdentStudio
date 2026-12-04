@@ -1000,11 +1000,17 @@ export const taskSchema = z.object({
   /** The last Ardent recovery Studio observed, or null when the run was never interrupted. A running task with one is recovering. */
   recovery: taskRecoverySchema.nullable(),
 });
+const taskPageCursor = z.string().max(120).refine(value => {
+  const [at, id, extra] = value.split('~');
+  return extra === undefined && isoDate.safeParse(at).success && taskIdSchema.safeParse(id).success;
+}, 'Invalid task page cursor');
 export const listTasksQuerySchema = z.object({
   state: z.enum(['active', 'finished', 'all']).default('all'),
   conversation_id: conversationIdSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+  after: taskPageCursor.optional(),
 });
-export const listTasksResponseSchema = z.object({ tasks: z.array(taskSchema) });
+export const listTasksResponseSchema = z.object({ tasks: z.array(taskSchema), nextCursor: taskPageCursor.nullable().optional() });
 export const createTaskRequestSchema = z.object({
   title: z.string().trim().min(1).max(200),
   instructions_md: z.string().max(20_000).default(''),
@@ -2187,7 +2193,8 @@ export const ardentStudioBrowserRoutes: readonly ArdentStudioBrowserRoute[] = [
   { method: 'GET', path: '/projects/{projectId}/decisions', response: listDecisionsResponseSchema, permissions: READ, idempotent: false },
   { method: 'POST', path: '/projects/{projectId}/decisions', requestBody: 'json', request: createDecisionRequestSchema, response: decisionResponseSchema, permissions: WRITE, idempotent: true, successStatus: 201, note: 'Pinning is a person\'s act; an agent can only propose.' },
   { method: 'POST', path: '/decisions/{decisionId}/supersede', requestBody: 'json', request: supersedeDecisionRequestSchema, response: decisionResponseSchema, permissions: WRITE, idempotent: true, successStatus: 201, note: 'Creates the new decision and marks this one superseded by it. 409 when it is already superseded.' },
-  { method: 'GET', path: '/projects/{projectId}/tasks', query: listTasksQuerySchema, response: listTasksResponseSchema, permissions: READ, idempotent: false },
+  { method: 'GET', path: '/projects/{projectId}/tasks', query: listTasksQuerySchema, response: listTasksResponseSchema, permissions: READ, idempotent: false,
+    note: 'Supply limit to page the selected state and conversation in creation order. Pass nextCursor as after for the next page. Without limit or after, returns the complete legacy list.' },
   { method: 'POST', path: '/projects/{projectId}/tasks', requestBody: 'json', request: createTaskRequestSchema, response: taskResponseSchema, permissions: WRITE, idempotent: true, successStatus: 201 },
   { method: 'POST', path: '/tasks/{taskId}/pause', response: taskResponseSchema, permissions: WRITE, idempotent: true, note: 'A started task pauses at its next step boundary (state pausing, then paused); an unstarted one is held. 409 AGENT_UPGRADE_REQUIRED when the agent cannot pause.' },
   { method: 'POST', path: '/tasks/{taskId}/resume', response: taskResponseSchema, permissions: WRITE, idempotent: true },

@@ -5942,6 +5942,25 @@
               "type": "string",
               "pattern": "^cnv_[0-9A-HJKMNP-TV-Z]{26}$"
             }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 120
+            }
           }
         ],
         "responses": {
@@ -5976,6 +5995,7 @@
         ],
         "x-idempotent": false,
         "x-project-role": "viewer",
+        "description": "Supply limit to page the selected state and conversation in creation order. Pass nextCursor as after for the next page. Without limit or after, returns the complete legacy list.",
         "security": [
           {
             "oathweave": []
@@ -14061,6 +14081,17 @@
             "items": {
               "$ref": "#/components/schemas/Task"
             }
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
