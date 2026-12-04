@@ -114,9 +114,30 @@ export class TaskRepository {
     return row ? toTask(row) : undefined;
   }
 
-  list(projectId: string, states?: readonly TaskState[]): StudioTask[] {
-    const rows = this.db.prepare('SELECT * FROM tasks WHERE project_id = ? ORDER BY created_at, id').all(projectId) as TaskRow[];
-    return rows.map(toTask).filter(task => !states || states.includes(task.state));
+  list(projectId: string, states?: readonly TaskState[], options: {
+    conversationId?: string | undefined; after?: string | undefined; limit?: number | undefined;
+  } = {}): StudioTask[] {
+    if (states?.length === 0) return [];
+    const conditions = ['project_id = ?'];
+    const values: (string | number)[] = [projectId];
+    if (states) {
+      conditions.push(`state IN (${states.map(() => '?').join(', ')})`);
+      values.push(...states);
+    }
+    if (options.conversationId) {
+      conditions.push('conversation_id = ?');
+      values.push(options.conversationId);
+    }
+    if (options.after) {
+      const [createdAt, id] = options.after.split('~');
+      conditions.push('(created_at, id) > (?, ?)');
+      values.push(createdAt!, id!);
+    }
+    const sql = `SELECT * FROM tasks WHERE ${conditions.join(' AND ')} ORDER BY created_at, id`;
+    const rows = options.limit === undefined
+      ? this.db.prepare(sql).all(...values)
+      : this.db.prepare(`${sql} LIMIT ?`).all(...values, options.limit);
+    return (rows as TaskRow[]).map(toTask);
   }
 
   active(projectId: string): StudioTask[] {

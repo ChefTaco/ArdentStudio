@@ -25,6 +25,11 @@ export function openDatabase(path: string, migrations: readonly Migration[] = MI
     db.pragma('foreign_keys = ON');
     db.pragma('busy_timeout = 5000');
     migrate(db, migrations);
+    // Additive indexes are safe for a rollback to the previous data format.
+    if (migrations === MIGRATIONS) db.exec(`
+      CREATE INDEX IF NOT EXISTS tasks_project_order ON tasks (project_id, created_at, id);
+      CREATE INDEX IF NOT EXISTS tasks_conversation_order ON tasks (project_id, conversation_id, created_at, id);
+    `);
     return db;
   } catch (error) {
     db.close();

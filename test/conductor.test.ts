@@ -442,6 +442,29 @@ describe('discussions', () => {
 });
 
 describe('task controls and presence', () => {
+  it('pages a busy project by conversation and state without dropping timestamp ties', async () => {
+    const { project, team } = await room({ clock: { now: () => new Date('2026-01-01T00:00:00.000Z') } });
+    const expected: string[] = [];
+    for (let n = 0; n < 1_103; n++) {
+      const isTarget = n >= 1_000;
+      const created = ctx.store.tasks.create({ projectId: project.id, title: `Fixture ${n}`, mode: 'turn',
+        createdBy: 'operator', conversationId: isTarget ? team.id : null, state: 'paused' });
+      if (isTarget) expected.push(created.id);
+    }
+    const path = `/projects/${project.id}/tasks?state=active&conversation_id=${team.id}&limit=25`;
+    const collected = [];
+    let next: string | null = null;
+    for (let page = 0; page < 5; page++) {
+      const body: { tasks: { id: string }[]; nextCursor: string | null } = await json(await ctx.call('GET', path + (next ? `&after=${encodeURIComponent(next)}` : '')));
+      expect(body.tasks).toHaveLength(page < 4 ? 25 : 3);
+      collected.push(...body.tasks.map((task: { id: string }) => task.id));
+      next = body.nextCursor;
+    }
+    expect(next).toBeNull();
+    expect(collected).toEqual(expected.sort());
+    expect((await json(await ctx.call('GET', `/projects/${project.id}/tasks?conversation_id=${team.id}`))).tasks).toHaveLength(103);
+  });
+
   it('pauses, resumes, cancels and reassigns, with explicit pausing feedback', async () => {
     const { project, team } = await room();
     const created = await json(await ctx.call('POST', `/projects/${project.id}/tasks`, { body: { title: 'Draw the map', instructions_md: 'SVG, three regions.', role_key: 'mapper' } }));

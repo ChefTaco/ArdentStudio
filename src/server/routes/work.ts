@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { ConductorError, publicTask } from '../../conductor/conductor.js';
 import { taskLineage } from '../../conductor/lineage.js';
-import { TERMINAL_TASK_STATES, type StudioTask } from '../../db/repos/tasks.js';
+import { ACTIVE_TASK_STATES, TERMINAL_TASK_STATES, type StudioTask } from '../../db/repos/tasks.js';
 import type { Store } from '../../db/store.js';
 import {
   decisionIdSchema, taskIdSchema,
@@ -77,11 +77,14 @@ export function workRoutes(register: ReturnType<typeof createRouter>, deps: AppD
   register('GET', '/projects/{projectId}/tasks', (_c, { params, query }) => {
     const project = requireProject(store, params.projectId);
     const filter = query as z.infer<typeof listTasksQuerySchema>;
-    let tasks = store.tasks.list(project.id);
-    if (filter.state === 'active') tasks = tasks.filter(task => !TERMINAL_TASK_STATES.includes(task.state));
-    if (filter.state === 'finished') tasks = tasks.filter(task => TERMINAL_TASK_STATES.includes(task.state));
-    if (filter.conversation_id) tasks = tasks.filter(task => task.conversation_id === filter.conversation_id);
-    return { body: { tasks: tasks.map(publicTask) } };
+    const states = filter.state === 'active' ? ACTIVE_TASK_STATES : filter.state === 'finished' ? TERMINAL_TASK_STATES : undefined;
+    const limit = filter.limit ?? (filter.after ? 100 : undefined);
+    const tasks = store.tasks.list(project.id, states, { conversationId: filter.conversation_id, after: filter.after,
+      limit: limit === undefined ? undefined : limit + 1 });
+    if (limit === undefined) return { body: { tasks: tasks.map(publicTask) } };
+    const page = tasks.slice(0, limit);
+    const last = page.at(-1);
+    return { body: { tasks: page.map(publicTask), nextCursor: last && tasks.length > limit ? `${last.created_at}~${last.id}` : null } };
   });
 
   register('POST', '/projects/{projectId}/tasks', (_c, { params, body, principal, idempotencyKey }) => {
