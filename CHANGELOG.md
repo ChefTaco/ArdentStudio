@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-04
+
 - Filter project tasks by state and conversation in SQLite and allow clients to page them with a cursor. Existing list requests keep their response shape.
 
 ## [0.13.0] - 2026-12-03

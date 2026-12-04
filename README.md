@@ -15,7 +15,7 @@ A project has three areas:
 3. **Agent Studio**: agent tuning, previews, development records and **Deliverable Review**
    (verified deliverable revisions, anchored comments, revision requests, decisions and exports).
 
-The current release, 0.13.0, covers acting for a person in Magnus with their own exchanged Oathweave token, agent routes that follow project membership, reviewed task variations, matched workflow evaluations, canary promotion, projects, reference files with HiveMem knowledge sync,
+The current release, 0.13.1, covers acting for a person in Magnus with their own exchanged Oathweave token, agent routes that follow project membership, reviewed task variations, matched workflow evaluations, canary promotion, projects, reference files with HiveMem knowledge sync,
 templates and portable agent definitions, team assignment, agents through Magnus (Agent Studio
 drafts, streaming previews, apply, development records and New Agent), the conversation room with
 its conductor (workflows, execution references, task recovery and lineage, resumable artifact
