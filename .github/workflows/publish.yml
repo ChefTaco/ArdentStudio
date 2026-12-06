@@ -25,7 +25,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IMAGE: ghcr.io/cheftaco/ardent-studio
+  IMAGE: ghcr.io/hivemagnus/ardent-studio
 
 jobs:
   publish:
