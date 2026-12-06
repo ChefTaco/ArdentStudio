@@ -207,7 +207,7 @@ function exportCommitted(output: string): void {
   for (const file of files) writeFileSync(join(output, file.path), file.bytes, { flag: 'wx', mode: 0o600 });
   const manifest = {
     schema: 1, product: 'ardentstudio-browser', version: ardentStudioBrowserContractVersion,
-    repository: 'https://github.com/ChefTaco/ArdentStudio', revision,
+    repository: 'https://github.com/HiveMagnus/ArdentStudio', revision,
     files: files.map(({ path, source, sha256 }) => ({ path, source, sha256 })),
   };
   writeFileSync(join(output, 'provenance.json'), `${JSON.stringify(manifest, null, 2)}\n`, { flag: 'wx', mode: 0o600 });

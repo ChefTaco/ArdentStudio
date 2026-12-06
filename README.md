@@ -1,7 +1,7 @@
 # Ardent Project Studio (ArdentStudio)
 
 ArdentStudio is the backend of **Ardent Project Studio**, the Hive:Magnus workspace where an
-operator gives several [Ardent](https://github.com/ChefTaco/Ardent) agents a shared project, puts
+operator gives several [Ardent](https://github.com/HiveMagnus/Ardent) agents a shared project, puts
 them in a team, watches them work together and reviews what they deliver. The UI is the Studio
 module of HiveXUI (`/studio`); this service owns the records behind it.
 
@@ -30,9 +30,9 @@ service token, Magnus event streams and the audit export use the shared `@hivema
 
 | Dependency | Required | Why |
 |---|---|---|
-| [Magnus](https://github.com/ChefTaco/magnus) with **at least one Ardent agent** | Yes | All agent access goes through Magnus. Studio never talks to nodes or Ardent directly. In a Hive suite, `./hive.sh ardent setup` creates the first assistant through Magnus's New Agent workflow; Studio's New Agent creates more. |
-| [HiveMem](https://github.com/ChefTaco/HiveMem) | Yes | Each project has a HiveMem workspace; reference files are synced into it as knowledge. |
-| [Oathweave](https://github.com/ChefTaco/Oathweave) | Yes | Sign-in for people (audience `ardentstudio`) and ArdentStudio's own service identity. |
+| [Magnus](https://github.com/HiveMagnus/Magnus) with **at least one Ardent agent** | Yes | All agent access goes through Magnus. Studio never talks to nodes or Ardent directly. In a Hive suite, `./hive.sh ardent setup` creates the first assistant through Magnus's New Agent workflow; Studio's New Agent creates more. |
+| [HiveMem](https://github.com/HiveMagnus/HiveMem) | Yes | Each project has a HiveMem workspace; reference files are synced into it as knowledge. |
+| [Oathweave](https://github.com/HiveMagnus/Oathweave) | Yes | Sign-in for people (audience `ardentstudio`) and ArdentStudio's own service identity. |
 | ChatterMost | No | Optional one-way announcements through an incoming webhook. |
 
 Node.js 24.22.3+ or 26.13.1+.
@@ -161,7 +161,7 @@ Back up that volume; see [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
 Each release is published to npm as `@hivemagnus/ardent-studio` (with provenance) and as the
 image `ghcr.io/cheftaco/ardent-studio:<version>` for `linux/amd64` and `linux/arm64`. There is no
-`latest` tag; the [GitHub release](https://github.com/ChefTaco/ArdentStudio/releases) records
+`latest` tag; the [GitHub release](https://github.com/HiveMagnus/ArdentStudio/releases) records
 the image digest. In the Hive suite, `hive.sh` installs ArdentStudio as an optional product and
 pins the image by digest from a signed release manifest.
 

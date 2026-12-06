@@ -18,7 +18,7 @@ FROM ${RUNTIME_IMAGE} AS runtime
 USER root
 LABEL org.opencontainers.image.title="ardent-studio" \
       org.opencontainers.image.description="Ardent Project Studio: team assignment, conversation room and deliverable review for Ardent agents" \
-      org.opencontainers.image.source="https://github.com/ChefTaco/ArdentStudio" \
+      org.opencontainers.image.source="https://github.com/HiveMagnus/ArdentStudio" \
       org.opencontainers.image.licenses="Apache-2.0"
 ENV NODE_ENV=production ARDENT_STUDIO_HOST=0.0.0.0 ARDENT_STUDIO_PORT=8097 ARDENT_STUDIO_DATA=/data
 # The shared glibc runtime supplies patched libraries without build tools or npm.
