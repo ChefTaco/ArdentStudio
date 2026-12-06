@@ -17,11 +17,11 @@
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ChefTaco/ArdentStudio.git"
+    "url": "git+https://github.com/HiveMagnus/ArdentStudio.git"
   },
-  "homepage": "https://github.com/ChefTaco/ArdentStudio#readme",
+  "homepage": "https://github.com/HiveMagnus/ArdentStudio#readme",
   "bugs": {
-    "url": "https://github.com/ChefTaco/ArdentStudio/issues"
+    "url": "https://github.com/HiveMagnus/ArdentStudio/issues"
   },
   "type": "module",
   "bin": {
