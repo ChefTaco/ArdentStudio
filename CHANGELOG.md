@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-06
+
+- Updates the HiveMem SDK to 1.4.0 and Magnus browser contracts to 4.5.0.
+
 ## [0.13.1] - 2026-12-04
 
 - Filter project tasks by state and conversation in SQLite and allow clients to page them with a cursor. Existing list requests keep their response shape.
