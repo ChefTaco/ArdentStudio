@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # ArdentStudio service image. Repository root context; only public package inputs.
 # State lives in the /data volume (studio.sqlite and blobs/), which is the one backup unit.
-ARG RUNTIME_IMAGE=ghcr.io/hivemagnus/hive-node-runtime:26.13.1-2@sha256:af8ed6db09326ad4126e3df777c35b528c916ba1b1c1c7cdeed79fb3f7de39df
+ARG RUNTIME_IMAGE=ghcr.io/hivemagnus/hive-node-runtime:26.15.0-1@sha256:c552e2e4c18ebaffe176d2baf6e1fc8165b8e327161f5595949b374f764b10c5
 ARG NODE_IMAGE=node:24.22.3-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
 FROM ${NODE_IMAGE} AS build
 WORKDIR /build
