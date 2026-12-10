@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Rebuilds the suite container images with Node.js 26.15.0.
+
 ## [0.13.2] - 2026-12-06
 
 - Updates the HiveMem SDK to 1.4.0 and Magnus browser contracts to 4.5.0.
