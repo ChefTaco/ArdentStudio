@@ -27,12 +27,14 @@ if (command === 'version' || command === '--version') {
     process.exit(1);
   });
 } else if (command === 'migrate') {
-  if (process.argv.length !== 5 || process.argv[3] !== '--backup-dir' || !process.argv[4]) {
-    process.stderr.write('usage: ardent-studio migrate --backup-dir DIRECTORY\n');
+  const [backupFlag, backupDir, placementFlag, agentServerId, ...extra] = process.argv.slice(3);
+  if (backupFlag !== '--backup-dir' || !backupDir || extra.length ||
+      (placementFlag !== undefined && (placementFlag !== '--hivemem-agent-server' || !agentServerId))) {
+    process.stderr.write('usage: ardent-studio migrate --backup-dir DIRECTORY [--hivemem-agent-server ID]\n');
     process.exit(64);
   }
   try {
-    const backup = await migrateDataDir(process.env.ARDENT_STUDIO_DATA ?? '', process.argv[4]);
+    const backup = await migrateDataDir(process.env.ARDENT_STUDIO_DATA ?? '', backupDir, agentServerId);
     console.log(backup ? `Migrated Studio data. Pre-migration backup: ${backup}` : 'Studio data is current.');
   } catch (error) {
     console.error(error instanceof Error ? error.message : 'Studio migration failed');

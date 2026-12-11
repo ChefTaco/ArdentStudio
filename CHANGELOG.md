@@ -6,8 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-11
+
 - In Hive 4 Ops, a project keeps its chosen HiveMem Agent server for its workspace, knowledge
   writes and source retirements. Creation uses the person's current Agent server permissions.
+- A stopped Studio store can assign existing projects and queued retirements to the HiveMem Agent
+  server that received their workspaces during a Hive 4 split. The migration makes a verified
+  backup before assignment.
+- The image's liveness script is readable by the service user when built from private source
+  checkouts.
 - Rebuilds the suite container images with Node.js 26.15.0.
 
 ## [0.13.2] - 2026-12-06

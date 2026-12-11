@@ -44,6 +44,9 @@ HiveMem back in line.
 - A signed suite upgrade across a Studio schema version stops Studio and invokes `ardent-studio migrate --backup-dir /data/migration-backups` on its rehearsal and live stores. Each pending migration run first saves the SQLite database and verifies its referenced blobs. Repeating the command on current data leaves it untouched. Roll back with the matching full pre-upgrade backup.
 - Schema 18 records the HiveMem Agent server on each placed project and on queued retirements. A
   Hive 4 split must bind the existing records to the Agent server that receives their workspaces.
+  With Studio stopped, run `ardent-studio migrate --backup-dir /data/migration-backups --hivemem-agent-server ID`
+  with the Agent server ID from the approved split. The command backs up the store before assigning
+  the previously unassigned projects and retirements. Existing assignments are preserved.
 - Back up before upgrading.
 - Acting for people in Magnus needs Oathweave token exchange. Upgrade in this order: Magnus (to the
   release that accepts exchanged tokens on its Ardent bridge only), then Oathweave with the

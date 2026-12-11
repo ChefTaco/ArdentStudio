@@ -24,4 +24,4 @@ jobs:
     with:
       node-version: '26.15.0'
       images: >-
-        [{"name":"ardent-studio","version":"0.13.2","file":"Dockerfile"}]
+        [{"name":"ardent-studio","version":"0.14.0","file":"Dockerfile"}]
