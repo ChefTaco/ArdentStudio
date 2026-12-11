@@ -8,6 +8,7 @@ import { createAuthenticator, createOathweaveVerifier, type Authenticator } from
 import { BlobStore } from './blobs/store.js';
 import { ChatterMostClient } from './clients/chattermost.js';
 import { HiveMemClient } from './clients/hivemem.js';
+import { LinkedHiveMem } from './clients/linked-hivemem.js';
 import { MagnusClient } from './clients/magnus.js';
 import { ServiceTokenProvider } from './clients/service-token.js';
 import { PersonTokenExchange } from './clients/token-exchange.js';
@@ -32,7 +33,7 @@ export interface Service {
   app: ReturnType<typeof createApp>;
   store: Store;
   magnus: MagnusClient;
-  hivemem: HiveMemClient;
+  hivemem: HiveMemClient | LinkedHiveMem;
   chattermost: ChatterMostClient | undefined;
   knowledge: KnowledgeSync;
   conductor: Conductor;
@@ -60,7 +61,7 @@ export function createService(config: Config, options: { logger?: Logger; clock?
   const seeded = loadSeedTemplates(store);
   if (seeded) logger.info('Loaded seed templates', { count: seeded });
 
-  const tokens = (client: Config['magnus']) => new ServiceTokenProvider({
+  const tokenOptions = (client: Pick<Config['magnus'], 'clientId' | 'clientSecret' | 'scope'>) => ({
     tokenUrl: config.oathweave.tokenUrl, clientId: client.clientId, clientSecret: client.clientSecret, scope: client.scope,
     ...(options.fetch ? { fetch: options.fetch } : {}),
   });
@@ -68,10 +69,12 @@ export function createService(config: Config, options: { logger?: Logger; clock?
   // as its Magnus client: the client Magnus links as the Ardent service, and so the actor Magnus expects.
   const delegation = new PersonTokenExchange({ tokenUrl: config.oathweave.tokenUrl, clientId: config.magnus.clientId, clientSecret: config.magnus.clientSecret,
     ...(options.fetch ? { fetch: options.fetch } : {}) });
-  const magnus = new MagnusClient({ baseUrl: config.magnus.url, tokens: tokens(config.magnus), delegation, ...(options.fetch ? { fetch: options.fetch } : {}) });
-  const hivemem = new HiveMemClient({ baseUrl: config.hivemem.url, tokens: tokens(config.hivemem), ...(options.fetch ? { fetch: options.fetch } : {}) });
+  const magnus = new MagnusClient({ baseUrl: config.magnus.url, tokens: new ServiceTokenProvider(tokenOptions(config.magnus)), delegation, ...(options.fetch ? { fetch: options.fetch } : {}) });
+  const hivemem = config.hivemem.directoryUrl === undefined
+    ? new HiveMemClient({ baseUrl: config.hivemem.url, tokens: new ServiceTokenProvider(tokenOptions(config.hivemem)), ...(options.fetch ? { fetch: options.fetch } : {}) })
+    : new LinkedHiveMem(config.hivemem.directoryUrl, tokenOptions(config.hivemem));
   const chattermost = config.chattermost ? new ChatterMostClient(config.chattermost.webhookUrl, options.fetch) : undefined;
-  const knowledge = new KnowledgeSync(store, blobs, hivemem, logger);
+  const knowledge = new KnowledgeSync(store, blobs, hivemem instanceof LinkedHiveMem ? (id) => hivemem.clientFor(id) : hivemem, logger);
   const agents = new AgentDirectory(magnus, store);
   const authenticate = options.authenticate ?? createAuthenticator(
     createOathweaveVerifier({ issuer: config.oathweave.issuer, jwksUrl: config.oathweave.jwksUrl, userinfoUrl: config.oathweave.userinfoUrl, nativeIssuers: config.oathweave.nativeIssuers }),
@@ -85,6 +88,7 @@ export function createService(config: Config, options: { logger?: Logger; clock?
   const proposer = new TeamProposer(store, agents, conductor);
   const closing = new AbortController();
   const app = createApp({ store, blobs, bus, authenticate, agents, hivemem, knowledge, conductor, live, magnus, operations, proposer, logger, closing: closing.signal,
+    ...(hivemem instanceof LinkedHiveMem ? { linkedHiveMem: hivemem } : {}),
     people: config.oathweave.identities });
 
   let maintenance: NodeJS.Timeout | undefined;

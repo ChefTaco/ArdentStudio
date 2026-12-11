@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- In Hive 4 Ops, a project keeps its chosen HiveMem Agent server for its workspace, knowledge
+  writes and source retirements. Creation uses the person's current Agent server permissions.
 - Rebuilds the suite container images with Node.js 26.15.0.
 
 ## [0.13.2] - 2026-12-06

@@ -86,6 +86,7 @@ export const requestedDeliverableSchema = z.object({
 });
 
 export const hivememStateSchema = z.enum(['pending', 'ready', 'failed']);
+export const agentServerIdSchema = z.string().regex(/^(?!.*--)[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?$/);
 export const projectSchema = z.object({
   id: projectIdSchema,
   name: z.string(),
@@ -95,7 +96,7 @@ export const projectSchema = z.object({
   tags: z.array(z.string()),
   status: projectStatusSchema,
   created_by: z.string(),
-  hivemem: z.object({ workspace_id: z.string(), state: hivememStateSchema, error: z.string().nullable() }),
+  hivemem: z.object({ workspace_id: z.string(), state: hivememStateSchema, error: z.string().nullable(), agent_server_id: agentServerIdSchema.optional() }),
   chattermost_channel_id: z.string().nullable(),
   last_area: projectAreaSchema.nullable(),
   deliverables: z.array(requestedDeliverableSchema),
@@ -224,6 +225,7 @@ export const createProjectRequestSchema = z.object({
   constraints: projectFields.constraints.default([]),
   tags: projectFields.tags.default([]),
   deliverables: projectFields.deliverables.default([]),
+  agent_server_id: agentServerIdSchema.optional(),
 }).strict();
 export const updateProjectRequestSchema = z.object({
   name: projectFields.name.optional(),
@@ -245,6 +247,9 @@ export const listProjectsQuerySchema = z.object({
   agentRef: agentRefSchema.optional(),
 });
 export const listProjectsResponseSchema = z.object({ projects: z.array(projectSummarySchema) });
+export const projectHiveMemServersResponseSchema = z.object({
+  mode: z.enum(['standalone', 'linked']), servers: z.array(z.object({ id: agentServerIdSchema })),
+});
 export const projectResponseSchema = projectSchema;
 
 /**
@@ -2090,7 +2095,8 @@ export const ardentStudioBrowserRoutes: readonly ArdentStudioBrowserRoute[] = [
 
   // Projects
   { method: 'GET', path: '/projects', query: listProjectsQuerySchema, response: listProjectsResponseSchema, permissions: READ, idempotent: false, note: 'q matches name, brief and tags. needs_review=true keeps projects with review_pending > 0. agentRef keeps projects where that agent is bound to a role in the published or the draft team; an agent with no roles gets an empty list. 400 VALIDATION_ERROR for a malformed agentRef.' },
-  { method: 'POST', path: '/projects', requestBody: 'json', request: createProjectRequestSchema, response: projectResponseSchema, permissions: WRITE, idempotent: true, successStatus: 201, note: 'Creates the project HiveMem workspace; when HiveMem is unavailable hivemem.state stays pending and is retried.' },
+  { method: 'POST', path: '/projects', requestBody: 'json', request: createProjectRequestSchema, response: projectResponseSchema, permissions: WRITE, idempotent: true, successStatus: 201, note: 'Hive 4 Ops requires an Agent server where the person may create a HiveMem workspace. The assignment remains on the project. Studio retries the workspace write when HiveMem is unavailable.' },
+  { method: 'GET', path: '/projects/hivemem-servers', response: projectHiveMemServersResponseSchema, permissions: WRITE, idempotent: false, note: 'Lists active Agent servers on which the person can place a new HiveMem workspace, or reports standalone mode.' },
   { method: 'GET', path: '/projects/{projectId}', response: projectResponseSchema, permissions: READ, idempotent: false },
   { method: 'PATCH', path: '/projects/{projectId}', requestBody: 'json', request: updateProjectRequestSchema, response: projectResponseSchema, permissions: WRITE, idempotent: true, note: 'An archived project is read-only (409) except last_area.' },
   { method: 'POST', path: '/projects/{projectId}/archive', response: projectResponseSchema, permissions: WRITE, idempotent: true, note: '409 with details.tasks while Studio tasks are still active.' },

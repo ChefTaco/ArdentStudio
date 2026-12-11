@@ -69,7 +69,7 @@
     "check:installed": "node scripts/check-installed.mjs"
   },
   "dependencies": {
-    "@hivemagnus/hive-common": "^0.12.2",
+    "@hivemagnus/hive-common": "^0.13.0",
     "@hivemagnus/hivemem-sdk": "1.4.0",
     "@hivemagnus/magnus-contracts": "4.5.0",
     "@hono/node-server": "^2.1.11",

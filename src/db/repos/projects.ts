@@ -10,6 +10,7 @@ export type RequestedDeliverableInput = z.infer<typeof requestedDeliverableReque
 interface ProjectRow {
   id: string; name: string; brief_md: string; audience: string | null; constraints_json: string; tags_json: string;
   status: 'active' | 'archived'; created_by: string; hivemem_workspace_id: string; hivemem_state: 'pending' | 'ready' | 'failed';
+  hivemem_agent_server_id: string | null;
   hivemem_error: string | null; chattermost_channel_id: string | null; last_area: string | null;
   created_at: string; updated_at: string; archived_at: string | null;
 }
@@ -26,12 +27,13 @@ export function hivememProjectId(projectId: string): string {
 export class ProjectRepository {
   constructor(private readonly db: Db, private readonly clock: Clock) {}
 
-  create(input: { name: string; brief_md: string; audience: string | null; constraints: string[]; tags: string[]; deliverables: RequestedDeliverableInput[]; createdBy: string }): Project {
+  create(input: { name: string; brief_md: string; audience: string | null; constraints: string[]; tags: string[]; deliverables: RequestedDeliverableInput[];
+    createdBy: string; agent_server_id?: string | undefined }): Project {
     const id = newId('project');
     const now = this.clock.now().toISOString();
-    this.db.prepare(`INSERT INTO projects (id, name, brief_md, audience, constraints_json, tags_json, status, created_by, hivemem_workspace_id, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)`).run(id, input.name, input.brief_md, input.audience, writeJson(input.constraints),
-      writeJson(input.tags), input.createdBy, hivememWorkspaceId(id), now, now);
+    this.db.prepare(`INSERT INTO projects (id, name, brief_md, audience, constraints_json, tags_json, status, created_by, hivemem_workspace_id, hivemem_agent_server_id, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`).run(id, input.name, input.brief_md, input.audience, writeJson(input.constraints),
+      writeJson(input.tags), input.createdBy, hivememWorkspaceId(id), input.agent_server_id ?? null, now, now);
     this.replaceDeliverables(id, input.deliverables);
     this.db.prepare('INSERT INTO team_assignments (project_id, updated_at) VALUES (?, ?)').run(id, now);
     return this.get(id)!;
@@ -111,7 +113,8 @@ export class ProjectRepository {
     return {
       id: row.id, name: row.name, brief_md: row.brief_md, audience: row.audience,
       constraints: readJson(row.constraints_json, []), tags: readJson(row.tags_json, []), status: row.status, created_by: row.created_by,
-      hivemem: { workspace_id: row.hivemem_workspace_id, state: row.hivemem_state, error: row.hivemem_error },
+      hivemem: { workspace_id: row.hivemem_workspace_id, state: row.hivemem_state, error: row.hivemem_error,
+        ...(row.hivemem_agent_server_id === null ? {} : { agent_server_id: row.hivemem_agent_server_id }) },
       chattermost_channel_id: row.chattermost_channel_id, last_area: row.last_area as Project['last_area'], deliverables,
       created_at: row.created_at, updated_at: row.updated_at, archived_at: row.archived_at,
     };

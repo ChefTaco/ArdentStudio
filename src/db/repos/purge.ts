@@ -22,7 +22,8 @@ const SYNCED = "(knowledge_revision IS NOT NULL OR knowledge_state NOT IN ('not_
 
 /** Delete every row of the project. Call inside a transaction. */
 export function purgeProjectRows(db: Db, projectId: string): PurgedRows {
-  const project = db.prepare('SELECT hivemem_workspace_id FROM projects WHERE id = ?').get(projectId) as { hivemem_workspace_id: string } | undefined;
+  const project = db.prepare('SELECT hivemem_workspace_id, hivemem_agent_server_id FROM projects WHERE id = ?').get(projectId) as
+    { hivemem_workspace_id: string; hivemem_agent_server_id: string | null } | undefined;
   if (!project) throw new Error('Project not found');
   // Records of one project reference each other in every direction; the checks run at commit, when all are gone.
   db.pragma('defer_foreign_keys = ON');
@@ -44,14 +45,15 @@ export function purgeProjectRows(db: Db, projectId: string): PurgedRows {
   // The same rule as deleting one file or link: a source that may have reached HiveMem is retired.
   const workspace = project.hivemem_workspace_id;
   const memProject = hivememProjectId(projectId);
+  const memoryLocation = { workspace_id: workspace, hivemem_project_id: memProject, hivemem_agent_server_id: project.hivemem_agent_server_id };
   const files = db.prepare(`SELECT id, sha256, knowledge_source_id, knowledge_revision FROM files WHERE project_id = ? AND purpose = 'reference' AND ${SYNCED}`)
     .all(projectId) as Array<{ id: string; sha256: string; knowledge_source_id: string | null; knowledge_revision: string | null }>;
   const links = db.prepare(`SELECT id, url, knowledge_source_id, knowledge_revision FROM reference_links WHERE project_id = ? AND ${SYNCED}`)
     .all(projectId) as Array<{ id: string; url: string; knowledge_source_id: string; knowledge_revision: string | null }>;
   const retirements: RetirementInput[] = [
-    ...files.map(file => ({ studio_project_id: projectId, workspace_id: workspace, hivemem_project_id: memProject, source_id: file.knowledge_source_id ?? knowledgeSourceId(file.id),
+    ...files.map(file => ({ studio_project_id: projectId, ...memoryLocation, source_id: file.knowledge_source_id ?? knowledgeSourceId(file.id),
       source_uri: `ardentstudio://projects/${projectId}/files/${file.id}`, revision: `retired:${file.knowledge_revision ?? file.sha256}` })),
-    ...links.map(link => ({ studio_project_id: projectId, workspace_id: workspace, hivemem_project_id: memProject, source_id: link.knowledge_source_id || linkSourceId(link.id),
+    ...links.map(link => ({ studio_project_id: projectId, ...memoryLocation, source_id: link.knowledge_source_id || linkSourceId(link.id),
       source_uri: link.url, revision: `retired:${link.knowledge_revision ?? 'none'}` })),
   ];
 

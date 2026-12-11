@@ -8,6 +8,7 @@ export interface KnowledgeRetirement {
   studio_project_id: string;
   workspace_id: string;
   hivemem_project_id: string;
+  hivemem_agent_server_id: string | null;
   source_id: string;
   source_uri: string;
   revision: string;
@@ -16,7 +17,7 @@ export interface KnowledgeRetirement {
   error: string | null;
 }
 
-export type RetirementInput = Pick<KnowledgeRetirement, 'studio_project_id' | 'workspace_id' | 'hivemem_project_id' | 'source_id' | 'source_uri' | 'revision'>;
+export type RetirementInput = Pick<KnowledgeRetirement, 'studio_project_id' | 'workspace_id' | 'hivemem_project_id' | 'hivemem_agent_server_id' | 'source_id' | 'source_uri' | 'revision'>;
 
 export class KnowledgeRetirementRepository {
   constructor(private readonly db: Db, private readonly clock: Clock) {}
@@ -24,10 +25,11 @@ export class KnowledgeRetirementRepository {
   /** Queue retirements, due now. A source already queued keeps its row. Call inside a transaction. */
   queue(items: readonly RetirementInput[]): number {
     const now = this.clock.now().toISOString();
-    const insert = this.db.prepare(`INSERT INTO knowledge_retirements (studio_project_id, workspace_id, hivemem_project_id, source_id, source_uri, revision, next_attempt_at, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, source_id) DO NOTHING`);
+    const insert = this.db.prepare(`INSERT INTO knowledge_retirements (studio_project_id, workspace_id, hivemem_project_id, hivemem_agent_server_id, source_id, source_uri, revision, next_attempt_at, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, source_id) DO NOTHING`);
     let queued = 0;
-    for (const item of items) queued += insert.run(item.studio_project_id, item.workspace_id, item.hivemem_project_id, item.source_id, item.source_uri, item.revision, now, now).changes;
+    for (const item of items) queued += insert.run(item.studio_project_id, item.workspace_id, item.hivemem_project_id, item.hivemem_agent_server_id,
+      item.source_id, item.source_uri, item.revision, now, now).changes;
     return queued;
   }
 

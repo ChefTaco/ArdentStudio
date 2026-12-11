@@ -23,6 +23,9 @@ export interface ServiceClientConfig {
   /** OAuth scope for the client_credentials request. Oathweave grants nothing without one. */
   scope: string;
 }
+type HiveMemConfig = Omit<ServiceClientConfig, 'url'> & (
+  { url: string; directoryUrl?: never } | { directoryUrl: string; url?: never }
+);
 
 export interface Config {
   host: string;
@@ -47,7 +50,7 @@ export interface Config {
     nativeIssuers: string[];
   };
   magnus: ServiceClientConfig;
-  hivemem: ServiceClientConfig;
+  hivemem: HiveMemConfig;
   chattermost: { webhookUrl: string } | undefined;
 }
 
@@ -79,8 +82,9 @@ export const ENV_CATALOG: ReadonlyArray<{ name: string; required: boolean; secre
   { name: 'ARDENT_STUDIO_MAGNUS_CLIENT_ID', required: true, secret: false, description: 'Oathweave machine client whose tokens carry the audience magnus.' },
   { name: 'ARDENT_STUDIO_MAGNUS_CLIENT_SECRET', required: true, secret: true, description: 'Secret of the Magnus machine client.' },
   { name: 'ARDENT_STUDIO_MAGNUS_SCOPE', required: false, secret: false, description: 'Scope for Magnus service tokens. Default magnus:ardent.' },
-  { name: 'ARDENT_STUDIO_HIVEMEM_URL', required: true, secret: false, description: 'HiveMem base URL (the origin that serves /v1).' },
-  { name: 'ARDENT_STUDIO_HIVEMEM_CLIENT_ID', required: true, secret: false, description: 'Oathweave machine client whose tokens carry the audience hivemem.' },
+  { name: 'ARDENT_STUDIO_HIVEMEM_URL', required: false, secret: false, description: 'HiveMem base URL for standalone mode (required without ARDENT_STUDIO_AGENT_DIRECTORY_URL).' },
+  { name: 'ARDENT_STUDIO_AGENT_DIRECTORY_URL', required: false, secret: false, description: 'Verified HTTPS Oathweave API base for per-project HiveMem servers in Hive 4 Ops.' },
+  { name: 'ARDENT_STUDIO_HIVEMEM_CLIENT_ID', required: true, secret: false, description: 'Oathweave machine client for HiveMem, and for directory reads and scoped HiveMem tokens on Hive 4 Ops.' },
   { name: 'ARDENT_STUDIO_HIVEMEM_CLIENT_SECRET', required: true, secret: true, description: 'Secret of the HiveMem machine client.' },
   { name: 'ARDENT_STUDIO_HIVEMEM_SCOPE', required: false, secret: false, description: 'Scope for HiveMem service tokens. Default "hivemem:workspaces:write hivemem:memories:write".' },
   { name: 'ARDENT_STUDIO_CHATTERMOST_WEBHOOK_URL', required: false, secret: true, description: 'Optional ChatterMost incoming-webhook URL for one-way announcements. The URL contains its secret.' },
@@ -168,14 +172,20 @@ export function loadConfig(env: Env = process.env): Config {
   }
 
   const defaultScopes = { MAGNUS: 'magnus:ardent', HIVEMEM: 'hivemem:workspaces:write hivemem:memories:write' } as const;
-  const service = (prefix: 'MAGNUS' | 'HIVEMEM'): ServiceClientConfig => ({
-    url: url(`ARDENT_STUDIO_${prefix}_URL`, false),
+  const serviceCredentials = (prefix: 'MAGNUS' | 'HIVEMEM') => ({
     clientId: required(`ARDENT_STUDIO_${prefix}_CLIENT_ID`),
     clientSecret: required(`ARDENT_STUDIO_${prefix}_CLIENT_SECRET`),
     scope: value(`ARDENT_STUDIO_${prefix}_SCOPE`) ?? defaultScopes[prefix],
   });
-  const magnus = service('MAGNUS');
-  const hivemem = service('HIVEMEM');
+  const magnus: ServiceClientConfig = { ...serviceCredentials('MAGNUS'), url: url('ARDENT_STUDIO_MAGNUS_URL', false) };
+  const linkedHiveMem = value('ARDENT_STUDIO_AGENT_DIRECTORY_URL') !== undefined;
+  if (linkedHiveMem && value('ARDENT_STUDIO_HIVEMEM_URL') !== undefined)
+    issues.push({ name: 'ARDENT_STUDIO_HIVEMEM_URL', message: 'must be unset when using per-project linked HiveMem servers' });
+  const hivemem: HiveMemConfig = { ...serviceCredentials('HIVEMEM'), ...(linkedHiveMem
+    ? { directoryUrl: url('ARDENT_STUDIO_AGENT_DIRECTORY_URL', true) }
+    : { url: url('ARDENT_STUDIO_HIVEMEM_URL', false) }) };
+  if (hivemem.directoryUrl && tokenUrl !== hivemem.directoryUrl + '/oauth/token')
+    issues.push({ name: 'ARDENT_STUDIO_AGENT_DIRECTORY_URL', message: 'must use the Oathweave API base of ARDENT_STUDIO_OATHWEAVE_TOKEN_URL' });
   for (const [name, id] of [['ARDENT_STUDIO_MAGNUS_CLIENT_ID', magnus.clientId], ['ARDENT_STUDIO_HIVEMEM_CLIENT_ID', hivemem.clientId]] as const) {
     if (id && !/^[A-Za-z0-9_-]{1,100}$/.test(id)) issues.push({ name, message: 'must be an Oathweave client ID ([A-Za-z0-9_-], at most 100)' });
   }
