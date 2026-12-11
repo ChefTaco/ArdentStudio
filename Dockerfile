@@ -31,7 +31,7 @@ RUN node -e "const {DatabaseSync}=require('@photostructure/sqlite'); const db=ne
 COPY --from=build --chown=node:node /build/dist ./dist
 COPY --from=build --chown=node:node /build/docs/openapi-browser.json ./docs/openapi-browser.json
 COPY LICENSE NOTICE ./
-COPY scripts/container-health.mjs ./healthcheck.mjs
+COPY --chmod=0644 scripts/container-health.mjs ./healthcheck.mjs
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 CMD ["node", "/app/healthcheck.mjs"]
 USER node
 VOLUME ["/data"]

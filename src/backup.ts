@@ -11,6 +11,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import Database from './db/sqlite.js';
 import { openDatabase, pendingMigrations } from './db/database.js';
 import { DATABASE_FILE } from './service.js';
+import { agentServerIdSchema } from './shared/browser.js';
 import { VERSION } from './version.js';
 
 export class BackupError extends Error {
@@ -58,19 +59,41 @@ export async function backupDataDir(dataDir: string, target: string, options: Ba
 }
 
 /** Called by the suite while Studio is stopped, first on the restored rehearsal copy. */
-export async function migrateDataDir(dataDir: string, backupDir: string): Promise<string | null> {
+export async function migrateDataDir(dataDir: string, backupDir: string, agentServerId?: string): Promise<string | null> {
   if (!isAbsolute(dataDir) || !isAbsolute(backupDir)) throw new BackupError('The data and backup directories must be absolute paths');
+  if (agentServerId !== undefined && !agentServerIdSchema.safeParse(agentServerId).success) {
+    throw new BackupError('Invalid HiveMem Agent server ID');
+  }
   const database = join(dataDir, DATABASE_FILE);
   const current = new Database(database, { readonly: true, fileMustExist: true });
   try {
-    if (pendingMigrations(current).length === 0) return null;
+    if (pendingMigrations(current).length === 0) {
+      if (agentServerId === undefined) return null;
+      const unassigned = current.prepare(`
+        SELECT 1 FROM projects WHERE hivemem_agent_server_id IS NULL
+        UNION ALL
+        SELECT 1 FROM knowledge_retirements WHERE hivemem_agent_server_id IS NULL
+        LIMIT 1
+      `).get();
+      if (unassigned === undefined) return null;
+    }
   } finally {
     current.close();
   }
   mkdirSync(backupDir, { recursive: true, mode: 0o700 });
   const snapshotDir = mkdtempSync(join(backupDir, 'studio-'));
   await writeBackup(dataDir, snapshotDir, {});
-  openDatabase(database).close();
+  const migrated = openDatabase(database);
+  try {
+    if (agentServerId !== undefined) {
+      migrated.transaction(() => {
+        migrated.prepare('UPDATE projects SET hivemem_agent_server_id = ? WHERE hivemem_agent_server_id IS NULL').run(agentServerId);
+        migrated.prepare('UPDATE knowledge_retirements SET hivemem_agent_server_id = ? WHERE hivemem_agent_server_id IS NULL').run(agentServerId);
+      })();
+    }
+  } finally {
+    migrated.close();
+  }
   return snapshotDir;
 }
 

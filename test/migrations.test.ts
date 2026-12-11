@@ -175,3 +175,32 @@ it('backs up the stopped schema 12 store before migration, and leaves a current 
   expect(await migrateDataDir(dir, backups)).toBeNull();
   expect(readdirSync(backups)).toHaveLength(1);
 });
+
+it('backs up and assigns pre-split Studio projects and pending retirements to their HiveMem Agent server', async () => {
+  dir = mkdtempSync(join(tmpdir(), 'studio-split-migrate-'));
+  const database = join(dir, 'studio.sqlite');
+  const older = MIGRATIONS.slice(0, 17);
+  const original = openDatabase(database, older);
+  original.exec(`
+    INSERT INTO projects (id, name, status, created_by, hivemem_workspace_id, created_at, updated_at)
+      VALUES ('prj_old', 'Existing project', 'active', 'operator', 'existing-workspace', '2026-01-01', '2026-01-01');
+    INSERT INTO knowledge_retirements (studio_project_id, workspace_id, hivemem_project_id, source_id, source_uri, revision, next_attempt_at, created_at)
+      VALUES ('prj_retired', 'retired-workspace', 'retired-project', 'src_old', 'https://example.com/source',
+        '1', '2026-01-01', '2026-01-01');
+  `);
+  original.close();
+  const backups = join(dir, 'migration-backups');
+  await expect(migrateDataDir(dir, backups, 'invalid agent')).rejects.toThrow(/Invalid HiveMem Agent server ID/);
+  const snapshot = await migrateDataDir(dir, backups, 'fixture-agents');
+  expect(snapshot).toBeTruthy();
+  const before = openDatabase(join(snapshot!, 'studio.sqlite'), older);
+  expect(schemaVersion(before)).toBe(17);
+  expect(before.prepare('SELECT hivemem_workspace_id FROM projects').get()).toEqual({ hivemem_workspace_id: 'existing-workspace' });
+  before.close();
+  const after = openDatabase(database);
+  expect(after.prepare('SELECT hivemem_agent_server_id FROM projects').get()).toEqual({ hivemem_agent_server_id: 'fixture-agents' });
+  expect(after.prepare('SELECT hivemem_agent_server_id FROM knowledge_retirements').get()).toEqual({ hivemem_agent_server_id: 'fixture-agents' });
+  after.close();
+  expect(await migrateDataDir(dir, backups, 'other-agents')).toBeNull();
+  expect(readdirSync(backups)).toHaveLength(1);
+});
