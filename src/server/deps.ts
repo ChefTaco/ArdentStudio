@@ -6,6 +6,7 @@ import type { IdentityLink } from '../auth/links.js';
 import { roleAtLeast, type ProjectAccess } from '../auth/project-access.js';
 import type { BlobStore } from '../blobs/store.js';
 import type { HiveMemClient } from '../clients/hivemem.js';
+import type { LinkedHiveMem } from '../clients/linked-hivemem.js';
 import type { MagnusClient } from '../clients/magnus.js';
 import type { Conductor } from '../conductor/conductor.js';
 import type { LiveText } from '../conductor/live.js';
@@ -27,6 +28,7 @@ export interface AppDeps {
   authenticate: Authenticator;
   agents: AgentDirectory;
   hivemem: Pick<HiveMemClient, 'health'>;
+  linkedHiveMem?: Pick<LinkedHiveMem, 'authorize' | 'available'>;
   knowledge: Pick<KnowledgeSync, 'kick' | 'ensureWorkspace'>;
   conductor: Conductor;
   /** Live reply text of streaming messages. */

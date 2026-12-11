@@ -65,19 +65,31 @@ export function projectRoutes(register: ReturnType<typeof createRouter>, deps: R
     return { body: { projects: projects.map(project => summary(project, accessOf(principal, project, visible.get(project.id)))) } };
   });
 
-  register('POST', '/projects', (_c, { body, principal, idempotencyKey }) => {
+  register('POST', '/projects', async (_c, { body, principal, idempotencyKey }) => {
     const input = body as z.infer<typeof createProjectRequestSchema>;
     const actor = actorOf(principal);
+    if (deps.linkedHiveMem) {
+      if (!input.agent_server_id) throw new ApiError(422, 'HIVEMEM_SERVER_REQUIRED', 'Choose the new project’s HiveMem Agent server');
+      await deps.linkedHiveMem.authorize(input.agent_server_id, personOf(principal));
+    } else if (input.agent_server_id) {
+      throw new ApiError(422, 'HIVEMEM_PLACEMENT_UNAVAILABLE', 'This Studio uses its configured HiveMem endpoint');
+    }
     const project = store.tx(() => {
       const created = store.projects.create({ ...input, createdBy: actor.userId });
       store.emit(created.id, 'project.created', { project_id: created.id, name: created.name });
-      store.record(actor, 'project.create', { type: 'project', id: created.id }, { name: created.name }, idempotencyKey);
+      store.record(actor, 'project.create', { type: 'project', id: created.id },
+        { name: created.name, ...(input.agent_server_id ? { agent_server_id: input.agent_server_id } : {}) }, idempotencyKey);
       return created;
     });
     // The workspace is created in the background; hivemem.state shows the outcome and failures retry.
     void deps.knowledge.ensureWorkspace(project).then(() => deps.knowledge.kick(), () => undefined);
     return { status: 201, body: project };
   });
+
+  register('GET', '/projects/hivemem-servers', async (_c, { principal }) => ({
+    body: deps.linkedHiveMem ? { mode: 'linked', servers: await deps.linkedHiveMem.available(personOf(principal)) }
+      : { mode: 'standalone', servers: [] },
+  }));
 
   register('GET', '/projects/{projectId}', (_c, { params }) => ({ body: requireProject(store, params.projectId) }));
 

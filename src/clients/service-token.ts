@@ -1,5 +1,5 @@
 // ArdentStudio's own service identity: short-lived Oathweave client_credentials tokens,
-// one machine client per audience (Oathweave binds a client to one audience). A token is
+// scoped to one audience. A token is
 // fetched on first use and replaced before it expires; nothing has to renew it by hand.
 // The cache, refresh, backoff and bounded response reading are the suite's shared provider
 // (@hivemagnus/hive-common/oathweave); this class keeps Studio's published constructor.
@@ -18,6 +18,7 @@ export interface ServiceTokenOptions {
   clientId: string;
   clientSecret: string;
   scope?: string | undefined;
+  audience?: string | undefined;
   fetch?: typeof fetch;
   now?: () => number;
   /** Allow an `http:` token URL on a loopback host. For tests only. */
@@ -34,6 +35,7 @@ export class ServiceTokenProvider implements ServiceTokenSource {
       clientId: options.clientId,
       clientSecret: options.clientSecret,
       scope: options.scope,
+      audience: options.audience,
       ...(options.fetch ? { fetch: options.fetch } : {}),
       ...(options.now ? { now: options.now } : {}),
       ...(options.allowInsecureLoopback ? { allowInsecureLoopback: true } : {}),

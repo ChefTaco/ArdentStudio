@@ -804,4 +804,11 @@ CREATE TABLE experiment_turns (
       FOREIGN KEY(experiment_id,seq) REFERENCES experiment_turns(experiment_id,seq) ON DELETE CASCADE
     );`,
   },
+  {
+    id: 18, name: 'project_hivemem_agent_server',
+    sql: `
+ALTER TABLE projects ADD COLUMN hivemem_agent_server_id TEXT;
+ALTER TABLE knowledge_retirements ADD COLUMN hivemem_agent_server_id TEXT;
+`,
+  },
 ];

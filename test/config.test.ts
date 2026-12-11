@@ -46,7 +46,14 @@ describe('configuration', () => {
 
   it('fails fast naming every missing required variable', () => {
     const required = ENV_CATALOG.filter(entry => entry.required).map(entry => entry.name);
-    expect(issues({}).sort()).toEqual([...required].sort());
+    expect(issues({}).sort()).toEqual([...required, 'ARDENT_STUDIO_HIVEMEM_URL'].sort());
+  });
+
+  it('uses the linked directory in place of a standalone HiveMem URL and keeps the person’s token on the configured Ops API', () => {
+    const linked = { ...base, ARDENT_STUDIO_HIVEMEM_URL: undefined, ARDENT_STUDIO_AGENT_DIRECTORY_URL: 'https://identity.example.com/api/v1/' };
+    expect(loadConfig(linked).hivemem).toMatchObject({ directoryUrl: 'https://identity.example.com/api/v1' });
+    expect(issues({ ...linked, ARDENT_STUDIO_HIVEMEM_URL: base.ARDENT_STUDIO_HIVEMEM_URL })).toEqual(['ARDENT_STUDIO_HIVEMEM_URL']);
+    expect(issues({ ...linked, ARDENT_STUDIO_AGENT_DIRECTORY_URL: 'https://elsewhere.example.com/api/v1' })).toEqual(['ARDENT_STUDIO_AGENT_DIRECTORY_URL']);
   });
 
   it('never echoes secret values in errors', () => {

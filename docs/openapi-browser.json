@@ -200,7 +200,7 @@
           "ardentstudio:projects:write"
         ],
         "x-idempotent": true,
-        "description": "Creates the project HiveMem workspace; when HiveMem is unavailable hivemem.state stays pending and is retried.",
+        "description": "Hive 4 Ops requires an Agent server where the person may create a HiveMem workspace. The assignment remains on the project. Studio retries the workspace write when HiveMem is unavailable.",
         "security": [
           {
             "oathweave": []
@@ -216,6 +216,49 @@
             }
           }
         }
+      }
+    },
+    "/api/ardentstudio/v1/projects/hivemem-servers": {
+      "get": {
+        "operationId": "getProjectsHivememServers",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectHiveMemServersResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-permissions": [
+          "ardentstudio:projects:write"
+        ],
+        "x-idempotent": false,
+        "description": "Lists active Agent servers on which the person can place a new HiveMem workspace, or reports standalone mode.",
+        "security": [
+          {
+            "oathweave": []
+          }
+        ]
       }
     },
     "/api/ardentstudio/v1/projects/{projectId}": {
@@ -9429,6 +9472,10 @@
         "type": "string",
         "pattern": "^(?!\\.+~)[A-Za-z0-9._-]{1,128}~(?!\\.+$)[A-Za-z0-9._-]{1,128}$"
       },
+      "AgentServerId": {
+        "type": "string",
+        "pattern": "^(?!.*--)[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?$"
+      },
       "AgentTemplateBody": {
         "type": "object",
         "properties": {
@@ -11665,6 +11712,9 @@
             "items": {
               "$ref": "#/components/schemas/RequestedDeliverableRequestInput"
             }
+          },
+          "agent_server_id": {
+            "$ref": "#/components/schemas/AgentServerId"
           }
         },
         "required": [
@@ -15303,6 +15353,9 @@
                   "string",
                   "null"
                 ]
+              },
+              "agent_server_id": {
+                "$ref": "#/components/schemas/AgentServerId"
               }
             },
             "required": [
@@ -15473,6 +15526,36 @@
           "task.recovery",
           "artifact.import.progress",
           "project.members.updated"
+        ]
+      },
+      "ProjectHiveMemServersResponse": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "standalone",
+              "linked"
+            ]
+          },
+          "servers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "$ref": "#/components/schemas/AgentServerId"
+                }
+              },
+              "required": [
+                "id"
+              ]
+            }
+          }
+        },
+        "required": [
+          "mode",
+          "servers"
         ]
       },
       "ProjectId": {
@@ -15745,6 +15828,9 @@
                   "string",
                   "null"
                 ]
+              },
+              "agent_server_id": {
+                "$ref": "#/components/schemas/AgentServerId"
               }
             },
             "required": [

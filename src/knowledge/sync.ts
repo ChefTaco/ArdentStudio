@@ -30,15 +30,22 @@ function reason(error: unknown): string {
   return (error instanceof Error ? error.message : 'Knowledge sync failed').slice(0, 300);
 }
 
+type KnowledgeClient = Pick<HiveMemClient, 'ensureWorkspace' | 'syncKnowledgeSourceChecked'>;
+type KnowledgeClients = KnowledgeClient | ((agentServerId: string | undefined) => Promise<KnowledgeClient>);
+
 export class KnowledgeSync {
   private timer: NodeJS.Timeout | undefined;
   private running: Promise<void> | undefined;
   private again = false;
   private readonly maxAttempts: number;
 
-  constructor(private readonly store: Store, private readonly blobs: BlobStore, private readonly hivemem: Pick<HiveMemClient, 'ensureWorkspace' | 'syncKnowledgeSourceChecked'>,
+  constructor(private readonly store: Store, private readonly blobs: BlobStore, private readonly hivemem: KnowledgeClients,
     private readonly logger: Logger, private readonly options: KnowledgeSyncOptions = {}) {
     this.maxAttempts = options.maxAttempts ?? 8;
+  }
+
+  private clientFor(agentServerId: string | undefined): Promise<KnowledgeClient> {
+    return typeof this.hivemem === 'function' ? this.hivemem(agentServerId) : Promise.resolve(this.hivemem);
   }
 
   start(): void {
@@ -82,7 +89,8 @@ export class KnowledgeSync {
   /** Retire one source of a purged project (an empty sync); retried with backoff until HiveMem takes it. */
   async retireSource(retirement: KnowledgeRetirement): Promise<boolean> {
     try {
-      await this.hivemem.syncKnowledgeSourceChecked({
+      const hiveMem = await this.clientFor(retirement.hivemem_agent_server_id ?? undefined);
+      await hiveMem.syncKnowledgeSourceChecked({
         workspace_id: retirement.workspace_id,
         project_id: retirement.hivemem_project_id,
         source_id: retirement.source_id,
@@ -104,7 +112,8 @@ export class KnowledgeSync {
 
   async ensureWorkspace(project: Project): Promise<boolean> {
     try {
-      await this.hivemem.ensureWorkspace({ workspace_id: project.hivemem.workspace_id, title: project.name,
+      const hiveMem = await this.clientFor(project.hivemem.agent_server_id);
+      await hiveMem.ensureWorkspace({ workspace_id: project.hivemem.workspace_id, title: project.name,
         description: 'Ardent Project Studio project knowledge', metadata: { product: 'ardentstudio', project_id: project.id } });
       if (project.hivemem.state !== 'ready') this.setWorkspaceState(project.id, 'ready', null);
       return true;
@@ -153,7 +162,8 @@ export class KnowledgeSync {
       if (extraction.kind === 'unsupported') return deletedMeanwhile() ?? this.update(file, { state: 'unsupported', error: extraction.reason, chunks: null, nextAttemptAt: null });
       const chunks = chunkText(extraction.text);
       if (project.hivemem.state !== 'ready' && !await this.ensureWorkspace(project)) throw new Error('HiveMem workspace is unavailable');
-      const { applied } = await this.hivemem.syncKnowledgeSourceChecked({
+      const hiveMem = await this.clientFor(project.hivemem.agent_server_id);
+      const { applied } = await hiveMem.syncKnowledgeSourceChecked({
         workspace_id: project.hivemem.workspace_id,
         project_id: hivememProjectId(project.id),
         source_id: file.knowledge.source_id ?? `ardentstudio:file:${file.id}`,
@@ -187,7 +197,8 @@ export class KnowledgeSync {
     this.update(file, { state: 'indexing', attempts, error: null });
     try {
       if (project.hivemem.state !== 'ready' && !await this.ensureWorkspace(project)) throw new Error('HiveMem workspace is unavailable');
-      await this.hivemem.syncKnowledgeSourceChecked({
+      const hiveMem = await this.clientFor(project.hivemem.agent_server_id);
+      await hiveMem.syncKnowledgeSourceChecked({
         workspace_id: project.hivemem.workspace_id,
         project_id: hivememProjectId(project.id),
         source_id: file.knowledge.source_id ?? `ardentstudio:file:${file.id}`,
@@ -226,7 +237,8 @@ export class KnowledgeSync {
       if (project.hivemem.state !== 'ready' && !await this.ensureWorkspace(project)) throw new Error('HiveMem workspace is unavailable');
       const content = linkKnowledgeText(link);
       const revision = retiring ? `retired:${link.knowledge.revision ?? 'none'}` : linkRevision(link);
-      await this.hivemem.syncKnowledgeSourceChecked({
+      const hiveMem = await this.clientFor(project.hivemem.agent_server_id);
+      await hiveMem.syncKnowledgeSourceChecked({
         workspace_id: project.hivemem.workspace_id,
         project_id: hivememProjectId(project.id),
         source_id: link.knowledge.source_id ?? `ardentstudio:link:${link.id}`,
