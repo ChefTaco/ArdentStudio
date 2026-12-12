@@ -73,8 +73,8 @@ notes, or real user data, in code, tests, fixtures, docs, or commit messages:
 ## Magnus and Ardent versions
 
 Studio follows Ardent through Magnus. Routes, action bodies and answers come from
-`@hivemagnus/magnus-contracts/ardent-service`. Every Ardent release is followed by a Magnus release
-that moves Magnus's Ardent pin, regenerates its Ardent contract and updates the node agent. When
+`@hivemagnus/magnus-contracts/ardent-service`. Coordinate Ardent and Magnus in the same release
+window. Magnus follows Ardent with the new pin, regenerated contract and node agent. When
 Studio starts using a new Ardent capability, bump `@hivemagnus/magnus-contracts` to the Magnus
 release that exposes it and keep the fallback for older agents: features are gated on the node
 agent's Studio level and the agent's Ardent version (see [docs/CONDUCTOR.md](docs/CONDUCTOR.md)), and
@@ -104,6 +104,15 @@ run:
 ```bash
 npm run verify   # privacy tests, secret and private-data scans, typecheck, lint, test, build, contracts, pack
 ```
+
+## Stable release policy
+
+- Batch routine fixes into weekly patches and features into monthly minor releases.
+  Skip empty releases. Follow SemVer for breaking changes.
+- Expedite critical security fixes and repairs for broken installation or authentication.
+  Keep all required reviews, tests, signatures and publishing approvals.
+- Merge documentation and housekeeping to `main` without cutting a release.
+- Test exact `main` commits privately without public tags or publication. Never move release tags.
 
 ## Commits and releases
 
